@@ -979,6 +979,33 @@ scenario_fn_param_missing() {
   finish
 }
 
+# gcs_param_case <fn> <key> <sed script>: edit the key in the fixture .env of
+# <fn>, deploy, and expect the pre-check to refuse it by name.
+gcs_param_case() {
+  local fn="$1" key="$2" case="fn-gcs-param-missing-$1-$2-$4" before="${#ERRORS[@]}" i
+  sed -i "$3" "$FIX/cloud-functions/$fn/.env"
+  run_deploy "$case" -- --with-functions --skip-checks --allow-dirty
+  git -C "$FIX" checkout -q -- "cloud-functions/$fn/.env"
+  expect_rc 3
+  expect_row "function:$fn" failed "cloud-functions/$fn/.env must set $key \\(deploy configuration\\)"
+  expect_calls 0 '^firebase deploy'
+  for ((i = before; i < ${#ERRORS[@]}; i++)); do ERRORS[i]="$case: ${ERRORS[i]}"; done
+}
+
+scenario_fn_gcs_param_missing() {
+  start fn-gcs-param-missing
+  LABEL="$SHA-dirty"
+  for fn in archive-gateway dashboard-api; do
+    for key in GCS_BUCKET GCS_PROJECT_ID; do
+      gcs_param_case "$fn" "$key" "/^${key}=/d" absent
+    done
+  done
+  gcs_param_case dashboard-api GCS_BUCKET 's/^GCS_BUCKET=.*/GCS_BUCKET=/' empty
+  LABEL="$SHA"
+  NAME="fn-gcs-param-missing"
+  finish
+}
+
 scenario_fn_public_invoker() {
   start fn-public-invoker
   run_deploy fn-public-invoker H_PUBLIC_INVOKER=onuserarticlesave:allUsers -- --with-functions --skip-checks
@@ -1283,7 +1310,7 @@ ALL=(full-success secrets-list-fails secret-missing secret-missing-last-worker r
   functions-only functions-only-usage rules-only rules-only-usage dual-accept-unset secret-in-env
   rules-first-stamp rules-reused-stamp rules-released-zero rules-hash-mismatch rules-storage-drift
   rules-placeholder-missing rules-gcloud-unauth rules-release-unit
-  fn-secret-missing fn-secret-disabled fn-param-missing fn-public-invoker
+  fn-secret-missing fn-secret-disabled fn-param-missing fn-gcs-param-missing fn-public-invoker
   invoker-table-sync function-configs-no-rules
   link-check-plans-change link-check-not-production-dry-run link-check-missing-report link-check-skipped
   link-check-rules-only rules-gate-marker-removals rules-gate-missing-report rules-gate-not-production
