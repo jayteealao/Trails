@@ -56,3 +56,9 @@ pubsub-debug.log
 **/firestore-debug.log
 # Design record and frozen design boards: tracked although the rest of this folder is ignored
 !.ai/design/
+
+# Kept local: this repo is public. Code reviews and internal plans stay on the maintainer's machine.
+docs/reviews/
+warg/plans/
+# Generated workflow views
+**/.ai/_view/
