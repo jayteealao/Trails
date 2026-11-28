@@ -1,0 +1,16 @@
+{
+  "references": [
+    {
+      "key": "current-article-list",
+      "kind": "screen",
+      "file": ".ai/design/references/current-article-list.png",
+      "note": "Article list before auto-tagging, light theme, phone (captured with android CLI 2026-11-07)"
+    },
+    {
+      "key": "current-tag-sheet",
+      "kind": "screen",
+      "file": ".ai/design/references/current-tag-sheet.png",
+      "note": "Tag management sheet before auto-tagging: Refresh suggestions + Available tags (captured with android CLI 2026-11-07)"
+    }
+  ]
+}
