@@ -142,7 +142,8 @@ set -euo pipefail
 # function keys). Before any deploy, deploy.sh checks that each listed secret
 # has an enabled latest version (`gcloud secrets versions describe latest`)
 # and stops with exit 3 naming each missing one, so firebase-tools never
-# prompts for it. The deploy configuration DASHBOARD_USER_ID
+# prompts for it. The deploy configuration GCS_BUCKET and GCS_PROJECT_ID
+# (archive-gateway/.env and dashboard-api/.env), DASHBOARD_USER_ID
 # (dashboard-api/.env), BACKFILL_USER_ID and BACKFILL_PASS_LABEL
 # (backfill-archiver/.env) must be
 # set too; required_function_params_for() below is the list.
@@ -843,7 +844,8 @@ private_functions_for() {
 # (firebase-tools would otherwise prompt for it).
 required_function_params_for() {
   case "$1" in
-    dashboard-api)     echo "DASHBOARD_USER_ID" ;;
+    archive-gateway)   echo "GCS_BUCKET GCS_PROJECT_ID" ;;
+    dashboard-api)     echo "DASHBOARD_USER_ID GCS_BUCKET GCS_PROJECT_ID" ;;
     backfill-archiver) echo "BACKFILL_USER_ID BACKFILL_PASS_LABEL" ;;
     *)                 echo "" ;;
   esac
