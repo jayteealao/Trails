@@ -62,3 +62,6 @@ docs/reviews/
 warg/plans/
 # Generated workflow views
 **/.ai/_view/
+# Kept local by the maintainer's choice
+.ai/design/references/current-article-list.png
+.ai/design/references/current-tag-sheet.png
