@@ -62,6 +62,11 @@ done
 echo "DASHBOARD_USER_ID=harness-user" >>"$FIX/cloud-functions/dashboard-api/.env"
 echo "BACKFILL_USER_ID=harness-user" >>"$FIX/cloud-functions/backfill-archiver/.env"
 echo "BACKFILL_PASS_LABEL=1" >>"$FIX/cloud-functions/backfill-archiver/.env"
+# The GCS bucket and project of the upload functions (harness names, not real ones).
+for fn in archive-gateway dashboard-api; do
+  echo "GCS_BUCKET=harness-bucket" >>"$FIX/cloud-functions/$fn/.env"
+  echo "GCS_PROJECT_ID=harness-project" >>"$FIX/cloud-functions/$fn/.env"
+done
 # deploy.sh deploys the rules from the repository's firebase/ folder, which
 # sits beside warg/ (here: beside the fixture repo).
 RULES_SRC="$(cd "$WARG/.." && pwd)/firebase"
