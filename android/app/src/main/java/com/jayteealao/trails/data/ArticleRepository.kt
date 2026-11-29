@@ -215,8 +215,6 @@ class ArticleRepositoryImpl @Inject constructor(
                 ArticleTags(
                     itemId = itemId,
                     tag = tag,
-                    sortId = null,
-                    type = null,
                 )
             )
         )

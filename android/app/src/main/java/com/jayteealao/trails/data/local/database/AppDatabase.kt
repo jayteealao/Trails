@@ -44,8 +44,10 @@ import com.jayteealao.trails.network.DomainMetadata
         ArticleVideos::class,
         DomainMetadata::class,
         LocalArchive::class,
+        TagVocabularyEntry::class,
+        SyncCursor::class,
     ],
-    version = 11,
+    version = 12,
     autoMigrations = [],
     exportSchema = true
 )

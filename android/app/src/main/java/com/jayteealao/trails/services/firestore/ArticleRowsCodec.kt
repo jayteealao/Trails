@@ -134,12 +134,7 @@ internal fun videoFromFirestore(docId: String, data: Map<String, Any?>, itemId: 
  */
 internal fun tagFromFirestore(data: Map<String, Any?>, itemId: String): ArticleTags? {
     val tag = (data["tag"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-    return ArticleTags(
-        itemId = itemId,
-        tag = tag,
-        sortId = (data["sortId"] as? Number)?.toInt(),
-        type = data["type"] as? String,
-    )
+    return ArticleTags(itemId = itemId, tag = tag)
 }
 
 /** Group rows by article id; articles without rows are absent. */
