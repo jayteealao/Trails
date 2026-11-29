@@ -4,13 +4,14 @@ import { SignedLinkCache, sharedSignedLinkCache } from './signed-link-cache.js';
 import { ALL_ARCHIVE_KEYS } from './types.js';
 import { readSharedArticle, resolveCanonicalItemId } from '@warg/article-writer';
 import { SAFE_ID_RE } from '@warg/shared/archive-ids';
+import { gcsBucket, gcsProjectId } from './config.js';
 
-const GCS_BUCKET = process.env['GCS_BUCKET'] || 'htbase-archives-standard';
-const GCS_PROJECT_ID = process.env['GCS_PROJECT_ID'] || 'trails-414917';
 const SIGNED_URL_EXPIRY_MINUTES = 15;
 
 // M5: Single Storage client reused across invocations (not re-created per request).
-const sharedStorage = new Storage({ projectId: GCS_PROJECT_ID });
+// Built on first use, so the project is read at run time and never at module load.
+let storage: Storage | undefined;
+const sharedStorage = () => (storage ??= new Storage({ projectId: gcsProjectId() }));
 const ARCHIVE_ALIASES: Partial<Record<string, readonly string[]>> = {
   readability: ['readability', 'readability_json'],
   markdown: ['markdown', 'readability_md'],
@@ -43,7 +44,7 @@ export type ResolveAndSignResult =
 export type ArchiveSigner = (objectPath: string, expiresAt: Date) => Promise<string>;
 
 const defaultSigner: ArchiveSigner = async (objectPath, expiresAt) => {
-  const file = sharedStorage.bucket(GCS_BUCKET).file(objectPath);
+  const file = sharedStorage().bucket(gcsBucket()).file(objectPath);
   const [signedUrl] = await file.getSignedUrl({
     version: 'v4',
     action: 'read',
@@ -100,17 +101,19 @@ function resolveArchiveWithAlias(
  *
  * M2 (bucket assertion): if the path includes an explicit bucket segment we verify it
  * matches the configured GCS_BUCKET so a doc whose gcs_path points at a different
- * bucket is rejected rather than silently re-routed.
+ * bucket is rejected rather than silently re-routed. The bucket is read per call and
+ * a missing one throws an error that names GCS_BUCKET; there is no fallback bucket.
  */
 function toObjectPath(gcsPath: string): string {
+  const bucket = gcsBucket();
   if (!gcsPath.startsWith('gs://')) return gcsPath;
   const withoutScheme = gcsPath.slice(5); // strip "gs://"
   const slashIdx = withoutScheme.indexOf('/');
   if (slashIdx < 0) return withoutScheme; // no object path component — pass through as-is
   const embeddedBucket = withoutScheme.slice(0, slashIdx);
-  if (embeddedBucket !== GCS_BUCKET) {
+  if (embeddedBucket !== bucket) {
     throw new Error(
-      `gcs_path bucket mismatch: expected '${GCS_BUCKET}', got '${embeddedBucket}'`
+      `gcs_path bucket mismatch: expected '${bucket}', got '${embeddedBucket}'`
     );
   }
   return withoutScheme.slice(slashIdx + 1);
