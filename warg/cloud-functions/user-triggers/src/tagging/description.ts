@@ -1,6 +1,12 @@
 import { FieldPath, type Firestore } from 'firebase-admin/firestore';
-import { TAGS_COLLECTION, readTagState } from '@warg/shared/tag-contract';
+import { TAGS_COLLECTION, TAG_VOCABULARY_COLLECTION, readTagState } from '@warg/shared/tag-contract';
+import { withinRetryWindow } from '../handler.js';
+import { TAGGING_RETRY_WINDOW_MS, TaggingConfigError, readTaggingConfig, type TaggingConfig } from './config.js';
+import { GeminiRejectedError, GeminiUnavailableError, type GeminiReply, type GeminiRequest } from './gemini-client.js';
+import { buildDescriptionRequest, parseDescription } from './gemini-prompts.js';
+import { logGeminiCall, logTagDescriptionBuilt, type DescriptionBuildOutcome } from './log.js';
 import { truncateText } from './questions.js';
+import { TaggingRetryError } from './triggers.js';
 
 /**
  * The hidden description of a tag in a reader's vocabulary: built once by
@@ -74,4 +80,125 @@ export async function findDescriptionSources(
       },
     ];
   });
+}
+
+export interface DescriptionDeps {
+  /** The configuration, read at call time (default: the deploy params). */
+  config?: () => TaggingConfig;
+  /** One Gemini request. Throws `GeminiUnavailableError`, `GeminiRejectedError` or `TaggingConfigError`. */
+  askGemini: (request: GeminiRequest, config: TaggingConfig) => Promise<GeminiReply>;
+  nowMs?: () => number;
+}
+
+export interface DescriptionOutcome {
+  outcome: DescriptionBuildOutcome;
+  /** A failure that a later attempt may get past (Gemini busy, down or slow). */
+  retryable: boolean;
+}
+
+function hasDescription(data: Record<string, unknown> | undefined): boolean {
+  const description = data?.['description'];
+  return typeof description === 'string' && description.trim() !== '';
+}
+
+/**
+ * Builds the description of one vocabulary entry from the reader's articles
+ * that carry the tag, and stores it on the entry. A description is written
+ * only while the entry exists and has none, in a transaction, so it is built
+ * once and never rebuilt; an entry that is gone or already has one is
+ * `already_described`. With no source article nothing is sent and nothing
+ * is written. A Gemini or key failure is an outcome, never a throw; any other
+ * error (a Firestore error) is thrown.
+ */
+export async function buildTagDescription(
+  input: { db: Firestore; uid: string; name: string },
+  deps: DescriptionDeps
+): Promise<DescriptionOutcome> {
+  const { db, uid, name } = input;
+  const now = deps.nowMs ?? Date.now;
+  const entryRef = db.collection('users').doc(uid).collection(TAG_VOCABULARY_COLLECTION).doc(name);
+  let sourceArticleCount = 0;
+  const done = (outcome: DescriptionBuildOutcome, chars = 0, retryable = false): DescriptionOutcome => {
+    logTagDescriptionBuilt({ uid, name, sourceArticleCount, chars, outcome });
+    return { outcome, retryable };
+  };
+
+  let config: TaggingConfig;
+  try {
+    config = (deps.config ?? readTaggingConfig)();
+  } catch (error) {
+    if (error instanceof TaggingConfigError) return done('failed');
+    throw error;
+  }
+
+  const entry = await entryRef.get();
+  if (!entry.exists || hasDescription(entry.data())) return done('already_described');
+  const sources = await findDescriptionSources(db, uid, name, config.descriptionSourceArticles);
+  sourceArticleCount = sources.length;
+  if (sources.length === 0) return done('no_sources');
+
+  const callLog = { purpose: 'describe' as const, model: config.geminiModel };
+  let reply: GeminiReply;
+  try {
+    reply = await deps.askGemini(buildDescriptionRequest(name, sources), config);
+  } catch (error) {
+    if (error instanceof GeminiUnavailableError || error instanceof GeminiRejectedError) {
+      logGeminiCall({ ...callLog, status: error.status, retries: error.retries, latencyMs: error.latencyMs });
+      return done('failed', 0, error instanceof GeminiUnavailableError);
+    }
+    if (error instanceof TaggingConfigError) return done('failed');
+    throw error;
+  }
+  logGeminiCall({ ...callLog, status: reply.status, retries: reply.retries, latencyMs: reply.latencyMs });
+
+  const parsed = parseDescription(reply);
+  if ('invalid' in parsed) return done('rejected');
+  const { description } = parsed;
+
+  const stored = await db.runTransaction(async (tx) => {
+    const entry = await tx.get(entryRef);
+    if (!entry.exists || hasDescription(entry.data())) return false;
+    // article-write-check: not-an-article (tag vocabulary)
+    tx.update(entryRef, { description, updatedAt: now() });
+    return true;
+  });
+  return stored ? done('built', description.length) : done('already_described');
+}
+
+/**
+ * users/{userId}/tagVocabulary/{name} was written. While tagging is on and
+ * the entry exists with no description (created, approved, or seeded), builds
+ * its description. A passing Gemini failure throws `TaggingRetryError` inside
+ * the tagging retry window, so the event is delivered again; after it the
+ * build stays `failed` until the entry is written again. The description write
+ * itself fires this trigger once more, and that run does nothing.
+ */
+export async function handleVocabularyWritten(
+  input: {
+    db: Firestore;
+    userId: string;
+    name: string;
+    after: Record<string, unknown> | undefined;
+    eventTimeMs: number;
+  },
+  deps: DescriptionDeps
+): Promise<DescriptionOutcome | undefined> {
+  const { db, userId, name, after, eventTimeMs } = input;
+  if (!after || hasDescription(after)) return undefined;
+  let config: TaggingConfig;
+  try {
+    config = (deps.config ?? readTaggingConfig)();
+  } catch (error) {
+    if (!(error instanceof TaggingConfigError)) throw error;
+    console.error(`[tagging] tag description: ${error.message}`);
+    return undefined;
+  }
+  if (!config.enabled) return undefined;
+
+  const result = await buildTagDescription({ db, uid: userId, name }, { ...deps, config: () => config });
+  const now = deps.nowMs ?? Date.now;
+  if (result.retryable && withinRetryWindow(eventTimeMs, now(), TAGGING_RETRY_WINDOW_MS)) {
+    throw new TaggingRetryError('the tag description will be retried');
+  }
+  return result;
 }
