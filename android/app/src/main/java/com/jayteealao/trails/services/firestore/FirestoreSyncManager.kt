@@ -16,6 +16,9 @@ import com.jayteealao.trails.data.account.LocalDataOwner
 import com.jayteealao.trails.data.local.database.Article
 import com.jayteealao.trails.data.local.database.computeNormalizedUrl
 import com.jayteealao.trails.data.local.database.ArticleDao
+import com.jayteealao.trails.data.local.database.SyncCursor
+import com.jayteealao.trails.data.local.database.TagRow
+import com.jayteealao.trails.data.local.database.TagVocabularyEntry
 import com.jayteealao.trails.network.ArticleTags
 import com.jayteealao.trails.sync.workers.FirestoreSyncWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -47,6 +50,22 @@ sealed class SyncStatus {
     data class Success(val message: String, val failed: Int = 0) : SyncStatus()
     data class Error(val message: String, val exception: Exception?) : SyncStatus()
 }
+
+/**
+ * What one incremental tag pull did: the remote tag rows it read ([pulled]), the rows it
+ * stored by state, the local tombstones it kept against a backend write
+ * ([keptLocalRemoval]), and the tag cursor after it. [completed] is false when the pull did
+ * not run to the end (no owner, a failed read, a wipe); then nothing moved.
+ */
+data class TagPullResult(
+    val pulled: Int = 0,
+    val applied: Int = 0,
+    val suggested: Int = 0,
+    val tombstones: Int = 0,
+    val keptLocalRemoval: Int = 0,
+    val cursorMs: Long = 0,
+    val completed: Boolean = false,
+)
 
 /**
  * The constraint every sync request carries: a connected network. The workers'
@@ -101,6 +120,25 @@ class FirestoreSyncManager @Inject constructor(
         // Upper bound for one backup call. With offline persistence a commit waits for
         // the server instead of failing, so an unbounded call could never report.
         internal const val PUSH_TIMEOUT_MS = 120_000L
+
+        /** The tag pull reads the live articles added in this window (7 days)... */
+        internal const val TAG_PULL_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
+
+        /** ...at most this many, newest first: one tag query each. */
+        internal const val TAG_PULL_MAX_ARTICLES = 50
+
+        /**
+         * The pull reads from this far before its cursor, so a write committed out of order
+         * near the cursor is not missed; a row read twice merges to the same result.
+         */
+        internal const val TAG_PULL_OVERLAP_MS = 10L * 60 * 1000
+
+        /** The pull cursors in sync_cursor. */
+        internal const val CURSOR_TAGS = "tags"
+        internal const val CURSOR_VOCABULARY = "vocabulary"
+
+        /** Most vocabulary entries one push sends (one batch). */
+        private const val VOCABULARY_PUSH_LIMIT = 400
     }
 
     // One gate for every push, restore and wipe. The repository launches pushes directly
@@ -142,7 +180,9 @@ class FirestoreSyncManager @Inject constructor(
      * Uses timestamp-based last-write-wins strategy.
      *
      * Tags are supplied by the caller as [prefetchedTags]; no Firestore read is
-     * issued here for tags. Use [applyRemoteArticles] to batch-prefetch tags before
+     * issued here for tags. Whichever article wins, each remote tag is merged with the local
+     * row by [mergeRemoteTag] (never a delete), so a local tombstone or an unsent tag change
+     * survives a full sync, and local tags that Firestore lacks are kept. Use [applyRemoteArticles] to batch-prefetch tags before
      * calling this function.
      *
      * @param remoteArticle The article received from Firestore.
@@ -170,11 +210,7 @@ class FirestoreSyncManager @Inject constructor(
                     System.currentTimeMillis(),
                 )
 
-                // Apply pre-fetched tags
-                if (prefetchedTags.isNotEmpty()) {
-                    articleDao.insertArticleTags(prefetchedTags)
-                    Timber.d("Restored ${prefetchedTags.size} tags for article ${remoteArticle.itemId}")
-                }
+                mergeRemoteTags(remoteArticle.itemId, prefetchedTags)
                 insertRemoteRows(remoteArticle.itemId, remoteRows)
 
                 Timber.d("Inserted new article ${remoteArticle.itemId} from remote")
@@ -189,20 +225,15 @@ class FirestoreSyncManager @Inject constructor(
                         System.currentTimeMillis(),
                     )
 
-                    // Replace tags: bulk delete (efficiency-3: N DAO calls → 1 DAO call)
-                    // then insert remote tags. See ArticleDao.deleteAllTagsForArticle KDoc
-                    // for the brief delete-insert window caveat.
-                    articleDao.deleteAllTagsForArticle(remoteArticle.itemId)
-                    if (prefetchedTags.isNotEmpty()) {
-                        articleDao.insertArticleTags(prefetchedTags)
-                    }
-                    Timber.d("Updated ${prefetchedTags.size} tags for article ${remoteArticle.itemId}")
+                    mergeRemoteTags(remoteArticle.itemId, prefetchedTags)
                     insertRemoteRows(remoteArticle.itemId, remoteRows)
 
                     Timber.d("Updated article ${remoteArticle.itemId} from remote (remote newer)")
                 } else {
                     // Local is newer. The row stays unstamped, so the push that follows
-                    // the restore sends it, with its stamp and strike accounting.
+                    // the restore sends it, with its stamp and strike accounting. Tags have
+                    // their own time, so a newer backend tag is still taken.
+                    mergeRemoteTags(remoteArticle.itemId, prefetchedTags)
                     Timber.d("Kept local version of ${remoteArticle.itemId} (local newer)")
                 }
             }
@@ -212,6 +243,15 @@ class FirestoreSyncManager @Inject constructor(
             Timber.e(e, "Failed to handle remote article ${remoteArticle.itemId}")
             return false
         }
+    }
+
+    /** Store the remote tags of [itemId] that win over the local rows ([mergeRemoteTag]). */
+    private suspend fun mergeRemoteTags(itemId: String, remote: List<ArticleTags>) {
+        if (remote.isEmpty()) return
+        val local = articleDao.getTagRowsForArticles(listOf(itemId)).associateBy { it.tag }
+        val taken = remote.mapNotNull { mergeRemoteTag(local[it.tag], it) }
+        if (taken.isNotEmpty()) articleDao.upsertTagRows(taken)
+        Timber.d("Merged ${remote.size} remote tags for article $itemId, took ${taken.size}")
     }
 
     /** Upsert the restored image, author and video rows of one article; never deletes a local row. */
@@ -310,10 +350,13 @@ class FirestoreSyncManager @Inject constructor(
      *
      * Each article's tags and image, author and video rows are loaded here and ride in its
      * batch, so the push loop, the per-article retry and the reconcile sweep all send
-     * them. A failed local read stops the run with nothing recorded.
+     * them. A failed local read stops the run with nothing recorded. The tags sent are the
+     * ones [tagsToPush] picks: every row on a [fullPush] or for an article never backed up,
+     * else only the rows changed on this phone and not sent yet.
      */
     private suspend fun pushChunk(
         chunk: List<Article>,
+        fullPush: Boolean = false,
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
     ): SyncRunResult {
         if (chunk.isEmpty()) return SyncRunResult(0, 0)
@@ -324,7 +367,7 @@ class FirestoreSyncManager @Inject constructor(
         val tagsById: Map<String, List<ArticleTags>>
         val rowsById = try {
             val ids = chunk.map { it.itemId }
-            tagsById = articleDao.getTagsForArticles(ids).groupBy { it.itemId }
+            tagsById = tagsToPush(ids, fullPush)
             groupRows(
                 articleDao.getImagesForArticles(ids),
                 articleDao.getAuthorsForArticles(ids),
@@ -393,7 +436,7 @@ class FirestoreSyncManager @Inject constructor(
             val article = articleDao.getArticleById(itemId)
                 ?: return Result.failure(NoSuchElementException("Article $itemId not found locally"))
             val ids = listOf(itemId)
-            val tags = articleDao.getTagsForArticles(ids).groupBy { it.itemId }
+            val tags = tagsToPush(ids, fullPush = false)
             val rows = groupRows(
                 articleDao.getImagesForArticles(ids),
                 articleDao.getAuthorsForArticles(ids),
@@ -405,6 +448,45 @@ class FirestoreSyncManager @Inject constructor(
             return Result.success(Unit)
         } finally {
             syncGate.unlock()
+        }
+    }
+
+    /**
+     * The tag rows to send for [itemIds]: every row of an article never backed up, or of
+     * every article on a [fullPush] (a first sync), so a new device's tags reach Firestore;
+     * else only the rows changed on this phone and not sent yet ([ArticleTags.pendingPush]).
+     * A row this phone pulled is never sent back, so it cannot overwrite a newer backend doc.
+     */
+    private suspend fun tagsToPush(itemIds: List<String>, fullPush: Boolean): Map<String, List<ArticleTags>> {
+        val byId = articleDao.getTagsForArticles(itemIds).groupBy { it.itemId }
+        if (fullPush) return byId
+        return byId.mapValues { (itemId, rows) ->
+            if (articleDao.getSyncState(itemId)?.backedUpAt == null) rows else rows.filter { it.pendingPush }
+        }.filterValues { it.isNotEmpty() }
+    }
+
+    /**
+     * Send the vocabulary entries changed on this phone (an approved or a new tag), then clear
+     * the mark of each entry that did not change meanwhile. A failure is logged and the next
+     * run sends them again; it never changes the push result.
+     */
+    private suspend fun pushPendingVocabulary() {
+        try {
+            val pending = articleDao.getPendingVocabulary(VOCABULARY_PUSH_LIMIT)
+            if (pending.isEmpty()) return
+            val result = withTimeoutOrNull(PUSH_TIMEOUT_MS) { firestoreBackupService.pushVocabulary(pending) }
+            val error = if (result == null) SyncTimeoutException(PUSH_TIMEOUT_MS) else result.exceptionOrNull()
+            if (error != null) {
+                if (error is CancellationException) currentCoroutineContext().ensureActive()
+                Timber.w(error, "Tag vocabulary push failed; the next run retries ${pending.size} entries")
+                return
+            }
+            for (entry in pending) articleDao.clearVocabularyPendingIfUnchanged(entry.name, entry.updatedAt)
+            Timber.d("Pushed ${pending.size} tag vocabulary entries")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Tag vocabulary push failed; the next run retries")
         }
     }
 
@@ -515,6 +597,7 @@ class FirestoreSyncManager @Inject constructor(
                 ) {
                     result += recordLastSync(runStartedAt)
                 }
+                pushPendingVocabulary()
                 if (result.status == SyncRunStatus.SUCCESS) {
                     _syncStatus.value = SyncStatus.Success("Up to date")
                 } else {
@@ -556,7 +639,7 @@ class FirestoreSyncManager @Inject constructor(
                 if (chunk.isEmpty()) break
 
                 val readBefore = read
-                val chunkResult = pushChunk(chunk) { current, _ ->
+                val chunkResult = pushChunk(chunk, fullPush = pushSince < 0) { current, _ ->
                     _syncStatus.value = SyncStatus.Syncing
                     Timber.d("Syncing ${readBefore + current} / $totalCount articles")
                 }
@@ -583,6 +666,7 @@ class FirestoreSyncManager @Inject constructor(
                 result += recordLastSync(runStartedAt)
             }
 
+            pushPendingVocabulary()
             reportPushStatus(result, isFirstSync)
             Timber.d("Push run finished: ${result.status} (pushed=${result.pushed}, failed=${result.failed})")
         } catch (e: Exception) {
@@ -905,6 +989,91 @@ class FirestoreSyncManager @Inject constructor(
             Timber.d("reconcile: finished, swept ${total.pushed} never-backed-up articles")
         }
         return total
+    }
+
+    /**
+     * Pull the tags and suggestions the backend wrote for recent articles, and the vocabulary
+     * changes, without a full sync. It runs under the sync gate with the owner checks of a
+     * push, after the push of a worker run.
+     *
+     * It reads the live articles added in the last [TAG_PULL_WINDOW_MS], at most
+     * [TAG_PULL_MAX_ARTICLES], newest first, and for each the tag docs updated after the tag
+     * cursor (less [TAG_PULL_OVERLAP_MS]), plus the vocabulary docs updated after the
+     * vocabulary cursor. Each remote row goes through [mergeRemoteTag] or
+     * [mergeRemoteVocabulary]; the rows taken are stored as not pending a push and the
+     * article is not touched, so a pull never causes a push. Each cursor moves to the newest
+     * remote `updatedAt` read, never backwards, after the rows are stored. A failed read stores
+     * nothing and keeps both cursors.
+     */
+    suspend fun pullTagChanges(): TagPullResult = syncGate.withLock { pullTagChangesLocked() }
+
+    private suspend fun pullTagChangesLocked(): TagPullResult {
+        val user = auth.currentUser ?: return TagPullResult()
+        if (!localDataOwner.isOwnedBy(user.uid)) {
+            Timber.w("tag_pull skipped: signed-in user does not own the local data")
+            return TagPullResult()
+        }
+        try {
+            val tagCursor = articleDao.getCursor(CURSOR_TAGS) ?: 0L
+            val vocabularyCursor = articleDao.getCursor(CURSOR_VOCABULARY) ?: 0L
+            val now = System.currentTimeMillis()
+            val articleIds = articleDao.getRecentLiveArticleIds(now - TAG_PULL_WINDOW_MS, TAG_PULL_MAX_ARTICLES)
+
+            val remoteTags = firestoreBackupService.pullChangedTags(
+                articleIds, (tagCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L)
+            )
+            val remoteVocabulary = remoteTags?.let {
+                firestoreBackupService.pullChangedVocabulary((vocabularyCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L))
+            }
+            if (remoteTags == null || remoteVocabulary == null) {
+                Timber.w("tag_pull failed: a read failed; nothing stored, cursor_ms=%d", tagCursor)
+                return TagPullResult(cursorMs = tagCursor)
+            }
+            checkStillOwnedBy(user.uid)
+
+            val pulledRows = remoteTags.values.flatten()
+            val localRows = articleDao.getTagRowsForArticles(remoteTags.keys.toList())
+                .associateBy { it.itemId to it.tag }
+            var keptLocalRemoval = 0
+            val taken = pulledRows.mapNotNull { remote ->
+                val local = localRows[remote.itemId to remote.tag]
+                mergeRemoteTag(local, remote).also {
+                    if (it == null && local?.state == TagRow.REMOVED && remote.state != TagRow.REMOVED) keptLocalRemoval++
+                }
+            }
+            if (taken.isNotEmpty()) articleDao.upsertTagRows(taken)
+
+            val takenVocabulary = mutableListOf<TagVocabularyEntry>()
+            for (remote in remoteVocabulary) {
+                mergeRemoteVocabulary(articleDao.getVocabularyEntry(remote.name), remote)?.let { takenVocabulary += it }
+            }
+            if (takenVocabulary.isNotEmpty()) articleDao.upsertVocabulary(takenVocabulary)
+
+            val newTagCursor = maxOf(tagCursor, pulledRows.maxOfOrNull { it.updatedAt } ?: 0L)
+            if (newTagCursor > tagCursor) articleDao.setCursor(SyncCursor(CURSOR_TAGS, newTagCursor))
+            val newVocabularyCursor = maxOf(vocabularyCursor, remoteVocabulary.maxOfOrNull { it.updatedAt } ?: 0L)
+            if (newVocabularyCursor > vocabularyCursor) {
+                articleDao.setCursor(SyncCursor(CURSOR_VOCABULARY, newVocabularyCursor))
+            }
+
+            val result = TagPullResult(
+                pulled = pulledRows.size,
+                applied = taken.count { it.state == TagRow.APPLIED },
+                suggested = taken.count { it.state == TagRow.SUGGESTED },
+                tombstones = taken.count { it.state == TagRow.REMOVED },
+                keptLocalRemoval = keptLocalRemoval,
+                cursorMs = newTagCursor,
+                completed = true,
+            )
+            Timber.d(
+                "tag_pull pulled=%d applied=%d suggested=%d tombstones=%d kept_local_removal=%d cursor_ms=%d",
+                result.pulled, result.applied, result.suggested, result.tombstones, result.keptLocalRemoval, result.cursorMs,
+            )
+            return result
+        } catch (e: SyncAbortedException) {
+            Timber.w(e, "tag_pull stopped")
+            return TagPullResult()
+        }
     }
 
     /**
