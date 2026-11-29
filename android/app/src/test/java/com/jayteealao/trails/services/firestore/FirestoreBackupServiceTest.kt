@@ -398,8 +398,8 @@ class FirestoreBackupServiceTest {
         )
 
         assertTrue(result.isSuccess)
-        // Tag written onto the same batch instance as the article.
-        verify(exactly = 1) { batch.set(tagDoc, tag, any()) }
+        // Tag written onto the same batch instance as the article, as its doc fields.
+        verify(exactly = 1) { batch.set(tagDoc, tag.toFirestoreFields(), any()) }
         // Only one batch commit (article + tag together).
         verify(exactly = 1) { batch.commit() }
     }
