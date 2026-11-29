@@ -38,6 +38,7 @@ mock.module('../logging.js', {
 });
 mock.timers.enable({ apis: ['Date'], now: NOW });
 process.env['GCS_BUCKET'] = BUCKET;
+process.env['GCS_PROJECT_ID'] = 'test-project';
 
 const { handleCreateUpload } = await import('../create-upload.js');
 const { handleFinalize } = await import('../finalize.js');
