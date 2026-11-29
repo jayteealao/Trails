@@ -9,5 +9,5 @@
     "rootDir": "src"
   },
   "include": [],
-  "files": ["src/archive-ids.ts"]
+  "files": ["src/archive-ids.ts", "src/tag-contract.ts"]
 }

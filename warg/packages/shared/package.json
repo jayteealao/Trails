@@ -16,6 +16,10 @@
     "./archive-ids": {
       "types": "./dist/archive-ids.d.ts",
       "import": "./dist/archive-ids.js"
+    },
+    "./tag-contract": {
+      "types": "./dist/tag-contract.d.ts",
+      "import": "./dist/tag-contract.js"
     }
   },
   "scripts": {

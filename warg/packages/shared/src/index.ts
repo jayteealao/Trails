@@ -127,3 +127,29 @@ export {
   GCS_ARTIFACT_PATHS,
   getGcsPath,
 } from './archive-ids.js';
+
+export type {
+  TagState,
+  VocabularyState,
+  TagOrigin,
+  TaggingStatus,
+  ArticleTagDoc,
+  TagVocabularyDoc,
+  TaggingStatusDoc,
+} from './tag-contract.js';
+export {
+  TAGS_COLLECTION,
+  TAG_VOCABULARY_COLLECTION,
+  TAGGING_COLLECTION,
+  TAGGING_STATUS_DOC,
+  TAG_STATES,
+  VOCABULARY_STATES,
+  TAG_ORIGINS,
+  TAGGING_STATUSES,
+  tagDocId,
+  tagDocPath,
+  vocabularyDocPath,
+  taggingStatusPath,
+  readTagState,
+  readTagOrigin,
+} from './tag-contract.js';
