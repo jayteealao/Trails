@@ -1,0 +1,7 @@
+# Copy to .dev.vars for cf dev.
+# Production values are Worker secrets in Cloudflare (pnpm exec cf workers secrets update <NAME> --worker gcs); never put one in this file.
+# Only the names in secrets.required of wrangler.jsonc are read from .dev.vars.
+INTERNAL_API_KEY=replace-me
+ARCHIVE_GATEWAY_KEY=replace-me
+# The functions emulator URL of archiveGateway (firebase emulators:start, project demo-trails).
+CLOUD_FN_BASE_URL=http://127.0.0.1:5001/demo-trails/us-central1/archiveGateway
