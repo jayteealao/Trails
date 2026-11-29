@@ -5,7 +5,7 @@ import type { JevNoul, JevRequest } from './jev-client.js';
  * All wording of the tagging questions lives in this file.
  *
  * The article is data: its title and text sit only in the state, under
- * `article`, and no instruction or criterion quotes them. Each question names
+ * `article`, and no instruction or criterion quotes them. Each tag question names
  * one tag of the reader's vocabulary, so an answer can only ever score a tag
  * that was asked about.
  */
@@ -40,10 +40,29 @@ export function tagQuestion(entry: VocabularyEntry): JevNoul {
   };
 }
 
+/** The key of the extra question: does any tag of the vocabulary fit the article? */
+export const ANY_FIT_KEY = 'any_fit';
+
+/** The key of the one question that scores a proposed new tag. */
+export const NEW_TAG_KEY = 'new_tag';
+
+function anyFitQuestion(): JevNoul {
+  return {
+    type: 'noul',
+    instructions: 'Does any tag listed in `tags` fit `article`?',
+    criteria: {
+      true: 'At least one tag in `tags` names a main subject of `article`.',
+      false: 'Every tag in `tags` is unrelated to `article`, or names something it mentions only in passing.',
+    },
+  };
+}
+
 /**
- * The request for one article: the state holds the article, and each entry
- * gets one question under the key `tag_<n>`. `keyToTag` maps each key back to
- * its entry; an answer under any other key has no tag.
+ * The request for one article: the state holds the article and the names of
+ * the vocabulary under `tags`, each entry gets one question under the key
+ * `tag_<n>`, and one more question under `any_fit` asks whether any of them
+ * fits. `keyToTag` maps each tag key back to its entry; `any_fit` and any
+ * other key have no tag.
  */
 export function buildJevRequest(
   model: string,
@@ -57,9 +76,31 @@ export function buildJevRequest(
     questions[key] = tagQuestion(entry);
     keyToTag.set(key, entry);
   });
+  if (entries.length > 0) questions[ANY_FIT_KEY] = anyFitQuestion();
   return {
-    request: { model, state: { article: { title: article.title, text: article.text } }, questions },
+    request: {
+      model,
+      state: { article: { title: article.title, text: article.text }, tags: entries.map((entry) => entry.name) },
+      questions,
+    },
     keyToTag,
+  };
+}
+
+/**
+ * The request that scores a proposed new tag on its name alone, never on the
+ * proposing model's description, so text injected into the article cannot
+ * steer the score through it.
+ */
+export function buildCandidateRequest(
+  model: string,
+  article: { title: string; text: string },
+  name: string
+): JevRequest {
+  return {
+    model,
+    state: { article: { title: article.title, text: article.text } },
+    questions: { [NEW_TAG_KEY]: tagQuestion({ name, state: 'pending' }) },
   };
 }
 
