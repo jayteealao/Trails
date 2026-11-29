@@ -4,6 +4,9 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { resolveAndSignArchive, type ArchiveSigner } from '../signed-url-core.js';
 import { SignedLinkCache, sharedSignedLinkCache } from '../signed-link-cache.js';
 
+// The bucket the gs:// fixtures below name; production reads its own from the deploy configuration.
+process.env['GCS_BUCKET'] = 'htbase-archives-standard';
+
 // A counting signer, a fake clock and a fresh cache per test. The Firestore
 // stand-in models ownership, the server-written link marker and the archive map.
 

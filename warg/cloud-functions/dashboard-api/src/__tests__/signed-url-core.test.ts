@@ -7,6 +7,9 @@ import {
   type ArchiveSigner,
 } from '../signed-url-core.js';
 
+// The bucket the gs:// fixtures below name; production reads its own from the deploy configuration.
+process.env['GCS_BUCKET'] = 'htbase-archives-standard';
+
 // ── Fake Firestore ────────────────────────────────────────────────────────
 // Minimal stand-in that models only the reads the core performs:
 //   users/{uid}/articles/{itemId}        (ownership + link resolution)
@@ -491,4 +494,38 @@ test('skipMarkerCheck signs without a marker (single-user dashboard lane)', asyn
 
   assert.equal(result.ok, true);
   assert.deepEqual(calls, ['own/read.json']);
+});
+
+test('a missing GCS_BUCKET is refused with an error that names it, before signing', async () => {
+  const db = makeDb({
+    userArticles: { 'item1234': {} },
+    markers: { 'item1234': marker('item1234', 'item1234') },
+    canonical: {
+      'item1234': {
+        archives: { readability: { status: 'success', gcs_path: 'gs://htbase-archives-standard/a/read.json' } },
+      },
+    },
+  });
+  const saved = process.env['GCS_BUCKET'];
+  process.env['GCS_BUCKET'] = '';
+  let signed = 0;
+  try {
+    await assert.rejects(
+      () =>
+        resolveAndSignArchive({
+          db,
+          ownerUid: 'u1',
+          itemId: 'item1234',
+          archiveKey: 'readability',
+          sign: async () => {
+            signed += 1;
+            return 'https://signed.invalid';
+          },
+        }),
+      /GCS_BUCKET is not configured/
+    );
+  } finally {
+    process.env['GCS_BUCKET'] = saved;
+  }
+  assert.equal(signed, 0);
 });

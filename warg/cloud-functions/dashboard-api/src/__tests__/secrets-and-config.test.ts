@@ -2,12 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
 import { verifyApiKey } from '../auth.js';
-import { dashboardUserConfigured, getDashboardUserId } from '../config.js';
+import { declaredParams } from 'firebase-functions/params';
+import { dashboardUserConfigured, gcsBucket, gcsProjectId, getDashboardUserId } from '../config.js';
 import { dashboardApi } from '../index.js';
 
 // Each test sets the environment after the modules above were imported, so a
 // value read at module load would make it fail.
-const NAMES = ['DASHBOARD_API_KEY', 'INTERNAL_API_KEY', 'KEY_ROTATION_DUAL_ACCEPT', 'DASHBOARD_USER_ID'];
+const NAMES = [
+  'DASHBOARD_API_KEY',
+  'INTERNAL_API_KEY',
+  'KEY_ROTATION_DUAL_ACCEPT',
+  'DASHBOARD_USER_ID',
+  'GCS_BUCKET',
+  'GCS_PROJECT_ID',
+];
 
 function withEnv(values: Record<string, string>, fn: () => void) {
   return () => {
@@ -101,3 +109,28 @@ test('with the user configured, the guard lets the request through', withEnv({ D
   assert.equal(dashboardUserConfigured(res), true);
   assert.equal(captured.status, undefined);
 }));
+
+const GCS_GETTERS: [string, () => string][] = [
+  ['GCS_BUCKET', gcsBucket],
+  ['GCS_PROJECT_ID', gcsProjectId],
+];
+
+for (const [name, get] of GCS_GETTERS) {
+  test(`${name} unset is refused with an error that names it`, withEnv({}, () => {
+    assert.throws(get, new RegExp(`${name} is not configured`));
+  }));
+
+  test(`${name} empty is refused with an error that names it`, withEnv({ [name]: '' }, () => {
+    assert.throws(get, new RegExp(`${name} is not configured`));
+  }));
+
+  test(`${name} set after import is returned`, withEnv({ [name]: 'staged-value' }, () => {
+    assert.equal(get(), 'staged-value');
+  }));
+
+  test(`${name} is declared as a deploy param with no default`, () => {
+    const param = declaredParams.find((p) => p.name === name);
+    assert.ok(param, `${name} is declared`);
+    assert.equal('default' in param.options, false);
+  });
+}

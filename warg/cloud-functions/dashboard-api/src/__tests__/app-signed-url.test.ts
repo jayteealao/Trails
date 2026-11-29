@@ -5,6 +5,9 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { handleAppSignedUrl } from '../app-signed-url.js';
 import type { ArchiveSigner } from '../signed-url-core.js';
 
+// The bucket the gs:// fixtures below name; production reads its own from the deploy configuration.
+process.env['GCS_BUCKET'] = 'htbase-archives-standard';
+
 function makeReq(query: Record<string, unknown>): Request {
   return { query } as unknown as Request;
 }
