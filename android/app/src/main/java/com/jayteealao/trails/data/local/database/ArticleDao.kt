@@ -274,6 +274,70 @@ interface ArticleDao {
     @Query("SELECT * FROM article_tags WHERE itemId IN (:itemIds)")
     suspend fun getTagsForArticles(itemIds: List<String>): List<ArticleTags>
 
+    /** The tag row of [tag] on [itemId] in any state; null when the article never had it. */
+    @Query("SELECT * FROM article_tags WHERE itemId = :itemId AND tag = :tag")
+    suspend fun getTagRow(itemId: String, tag: String): ArticleTags?
+
+    /** Every tag row of [itemId], applied, suggested and removed, by tag. */
+    @Query("SELECT * FROM article_tags WHERE itemId = :itemId ORDER BY LOWER(tag)")
+    fun observeTagRows(itemId: String): Flow<List<ArticleTags>>
+
+    /** Every tag row of [itemIds] in any state, for merging pulled rows with the local ones. */
+    @Query("SELECT * FROM article_tags WHERE itemId IN (:itemIds)")
+    suspend fun getTagRowsForArticles(itemIds: List<String>): List<ArticleTags>
+
+    @Upsert
+    suspend fun upsertTagRows(rows: List<ArticleTags>)
+
+    /**
+     * Raise the article version for a local change: always later than the stored one, so the
+     * push selects the article and a stamp of the old version no longer matches.
+     */
+    @Query("UPDATE article SET timeUpdated = MAX(:now, timeUpdated + 1) WHERE itemId = :itemId")
+    suspend fun bumpArticleVersion(itemId: String, now: Long)
+
+    /**
+     * Store one tag change made on this phone, with the vocabulary entry it changes, and raise
+     * the article version, in one transaction. Every local tag change goes through here, so
+     * the push stamp cannot clear the push mark of a change it did not send
+     * ([markBackedUpIfUnchanged]).
+     */
+    @Transaction
+    suspend fun applyLocalTagChange(row: ArticleTags, vocabulary: TagVocabularyEntry?, now: Long) {
+        upsertTagRows(listOf(row))
+        if (vocabulary != null) upsertVocabulary(listOf(vocabulary))
+        bumpArticleVersion(row.itemId, now)
+    }
+
+    @Query("SELECT * FROM tag_vocabulary WHERE name = :name")
+    suspend fun getVocabularyEntry(name: String): TagVocabularyEntry?
+
+    /** The local vocabulary, approved and pending, by name. */
+    @Query("SELECT * FROM tag_vocabulary ORDER BY LOWER(name)")
+    fun observeVocabulary(): Flow<List<TagVocabularyEntry>>
+
+    /** Vocabulary entries changed on this phone and not sent yet, at most [limit]. */
+    @Query("SELECT * FROM tag_vocabulary WHERE pendingPush = 1 ORDER BY name LIMIT :limit")
+    suspend fun getPendingVocabulary(limit: Int): List<TagVocabularyEntry>
+
+    @Upsert
+    suspend fun upsertVocabulary(entries: List<TagVocabularyEntry>)
+
+    /** Clear the push mark of [name] only while it still has the sent version [updatedAt]. */
+    @Query("UPDATE tag_vocabulary SET pendingPush = 0 WHERE name = :name AND updatedAt = :updatedAt")
+    suspend fun clearVocabularyPendingIfUnchanged(name: String, updatedAt: Long)
+
+    /** The stored position of the pull [name]; null before its first pull. */
+    @Query("SELECT value FROM sync_cursor WHERE name = :name")
+    suspend fun getCursor(name: String): Long?
+
+    @Upsert
+    suspend fun setCursor(cursor: SyncCursor)
+
+    /** Live articles added after [since], newest first, at most [limit]: the articles the tag pull reads. */
+    @Query("SELECT itemId FROM article WHERE deleted_at IS NULL AND timeAdded > :since ORDER BY timeAdded DESC LIMIT :limit")
+    suspend fun getRecentLiveArticleIds(since: Long, limit: Int): List<String>
+
     /**
      * Rows whose current version Firestore has not confirmed: unsent edits, unsent
      * deletes and rows skipped after MAX_SYNC_FAILURES. Restore and push stamp the
@@ -307,6 +371,12 @@ interface ArticleDao {
     @Query("DELETE FROM sync_state")
     suspend fun wipeSyncState()
 
+    @Query("DELETE FROM tag_vocabulary")
+    suspend fun wipeTagVocabulary()
+
+    @Query("DELETE FROM sync_cursor")
+    suspend fun wipeSyncCursors()
+
     /**
      * Delete every table in one transaction. article_fts empties through Room's
      * content triggers on article. A new table gets its delete here.
@@ -314,6 +384,8 @@ interface ArticleDao {
     @Transaction
     suspend fun wipeAllLocalData() {
         wipeSyncState()
+        wipeSyncCursors()
+        wipeTagVocabulary()
         wipeArticleTags()
         wipeArticleImages()
         wipeArticleVideos()
@@ -420,14 +492,23 @@ interface ArticleDao {
      * backed-up stamp in sync_state, and the failed-push counter goes back to 0, only while
      * the row still has that version. An edit committed after the push read the row changed
      * `timeUpdated`, so the row stays unsynced and the next push sends the edit. Returns the
-     * number of rows stamped (0 or 1). Writes only sync_state, so the search index is untouched.
+     * number of rows stamped (0 or 1). Writes only sync_state and the tag rows' push mark, so
+     * the search index is untouched.
+     *
+     * The stamp also clears the push mark of the article's tag rows: every local tag change
+     * raises the article version ([applyLocalTagChange]), so a tag change made after the push
+     * read the article fails the version check here and stays marked.
      */
     @Transaction
     suspend fun markBackedUpIfUnchanged(itemId: String, pushedTimeUpdated: Long): Int {
         if (getTimeUpdated(itemId) != pushedTimeUpdated) return 0
         upsertSyncState(SyncState(itemId, pushedTimeUpdated, 0))
+        clearTagPushMarks(itemId)
         return 1
     }
+
+    @Query("UPDATE article_tags SET pendingPush = 0 WHERE itemId = :itemId AND pendingPush = 1")
+    suspend fun clearTagPushMarks(itemId: String)
 
     @Query("UPDATE sync_state SET sync_failures = sync_failures + 1 WHERE itemId IN (:itemIds)")
     suspend fun bumpSyncFailures(itemIds: List<String>)
