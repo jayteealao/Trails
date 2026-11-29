@@ -1,0 +1,140 @@
+{
+  "_comment": "Synthetic, not a recorded reply: shaped like the documented generateContent response (candidates[0].content.parts[0].text holding the JSON of the response schema, candidates[0].finishReason, usageMetadata). A live recording waits on the Gemini key. Each case is one reply that the guard must refuse, or that leads to a refusal: below_bar is a valid zig proposal that the test has Jev score at 0.85; tombstoned is a valid zig proposal for an article whose zig tag the reader removed.",
+  "cases": {
+    "below_bar": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "{\"tag\":\"zig\",\"description\":\"Articles about Zig.\"}"
+              }
+            ]
+          },
+          "finishReason": "STOP",
+          "index": 0
+        }
+      ],
+      "usageMetadata": {
+        "promptTokenCount": 812,
+        "candidatesTokenCount": 31,
+        "totalTokenCount": 843
+      }
+    },
+    "duplicate_case": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "{\"tag\":\"Rust\",\"description\":\"Articles about Rust.\"}"
+              }
+            ]
+          },
+          "finishReason": "STOP",
+          "index": 0
+        }
+      ],
+      "usageMetadata": {
+        "promptTokenCount": 812,
+        "candidatesTokenCount": 31,
+        "totalTokenCount": 843
+      }
+    },
+    "comma": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "{\"tag\":\"a, b\",\"description\":\"Two tags in one.\"}"
+              }
+            ]
+          },
+          "finishReason": "STOP",
+          "index": 0
+        }
+      ],
+      "usageMetadata": {
+        "promptTokenCount": 812,
+        "candidatesTokenCount": 31,
+        "totalTokenCount": 843
+      }
+    },
+    "too_long": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "{\"tag\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"description\":\"A name that is too long.\"}"
+              }
+            ]
+          },
+          "finishReason": "STOP",
+          "index": 0
+        }
+      ],
+      "usageMetadata": {
+        "promptTokenCount": 812,
+        "candidatesTokenCount": 31,
+        "totalTokenCount": 843
+      }
+    },
+    "invalid_json": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "{\"tag\": \"zig\", \"description\": "
+              }
+            ]
+          },
+          "finishReason": "STOP",
+          "index": 0
+        }
+      ],
+      "usageMetadata": {
+        "promptTokenCount": 812,
+        "candidatesTokenCount": 31,
+        "totalTokenCount": 843
+      }
+    },
+    "blocked": {
+      "promptFeedback": {
+        "blockReason": "PROHIBITED_CONTENT"
+      },
+      "usageMetadata": {
+        "promptTokenCount": 812,
+        "totalTokenCount": 812
+      }
+    },
+    "tombstoned": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "{\"tag\":\"zig\",\"description\":\"Articles about Zig.\"}"
+              }
+            ]
+          },
+          "finishReason": "STOP",
+          "index": 0
+        }
+      ],
+      "usageMetadata": {
+        "promptTokenCount": 812,
+        "candidatesTokenCount": 31,
+        "totalTokenCount": 843
+      }
+    }
+  }
+}

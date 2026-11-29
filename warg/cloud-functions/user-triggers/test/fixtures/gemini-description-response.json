@@ -1,0 +1,22 @@
+{
+  "_comment": "Synthetic, not a recorded reply: shaped like the documented generateContent response (candidates[0].content.parts[0].text holding the JSON of the response schema, candidates[0].finishReason, usageMetadata). A live recording waits on the Gemini key.",
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "text": "{\"description\":\"Articles about the Rust programming language: ownership, the borrow checker and its tooling.\"}"
+          }
+        ]
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 812,
+    "candidatesTokenCount": 31,
+    "totalTokenCount": 843
+  }
+}

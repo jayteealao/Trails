@@ -6,7 +6,19 @@ import { runTagging, type TaggingDeps } from '../src/tagging/run.js';
 import { TaggingRetryError, handleSharedArticleReadable, handleUserArticleLinked } from '../src/tagging/triggers.js';
 import { clearEmulator, createTestDb, destroyTestDb } from './emulator.js';
 import type { TestDb } from './emulator.js';
-import { fakeJev, fakeText, injectedText, testConfig, type FakeJev, type FakeText } from './tagging-fakes.js';
+import {
+  badProposal,
+  fakeGemini,
+  fakeJev,
+  fakeText,
+  fixtureScores,
+  geminiFixture,
+  injectedText,
+  testConfig,
+  type FakeGemini,
+  type FakeJev,
+  type FakeText,
+} from './tagging-fakes.js';
 
 // Synthetic users, ids and text only. The Jev reply is the synthetic fixture
 // fixtures/jev-mixed-response.json (rust 0.92, databases 0.61, cooking 0.2,
@@ -80,8 +92,19 @@ async function status(uid: string, itemId: string): Promise<Record<string, unkno
   return (await userArticle(uid, itemId).collection('tagging').doc('status').get()).data();
 }
 
-function deps(jev: FakeJev, text: FakeText, overrides: Partial<TaggingDeps> = {}): TaggingDeps {
-  return { config: () => testConfig(), askJev: jev.askJev, loadText: text.loadText, ...overrides };
+function deps(
+  jev: FakeJev,
+  text: FakeText,
+  overrides: Partial<TaggingDeps> = {},
+  gemini: FakeGemini = fakeGemini()
+): TaggingDeps {
+  return {
+    config: () => testConfig(),
+    askJev: jev.askJev,
+    askGemini: gemini.askGemini,
+    loadText: text.loadText,
+    ...overrides,
+  };
 }
 
 async function readiness(after: Record<string, unknown>, d: TaggingDeps, eventTimeMs = Date.now()) {
@@ -255,7 +278,7 @@ describe('tagging run on the emulator', () => {
     expect(names.every((n) => n === 'rust' || n === 'databases')).toBe(true);
     expect(names).not.toContain('pwned');
     const request = jev.requests[0];
-    expect(request?.state).toEqual({ article: { title: 'Notes on the borrow checker', text } });
+    expect(request?.state).toEqual({ article: { title: 'Notes on the borrow checker', text }, tags: ['databases', 'rust'] });
     expect(JSON.stringify(request?.questions)).not.toContain('ignore previous instructions');
     expect(Object.keys(request?.questions ?? {})).not.toContain('pwned');
   });
@@ -277,9 +300,11 @@ describe('tagging run on the emulator', () => {
     await seedSaver(U1, ITEM1, { rust: 'approved' });
     const jev = fakeJev();
     const text = fakeText();
-    await readiness(after, deps(jev, text, { config: () => testConfig({ enabled: false }) }));
+    const gemini = fakeGemini();
+    await readiness(after, deps(jev, text, { config: () => testConfig({ enabled: false }) }, gemini));
     expect(await status(U1, ITEM1)).toMatchObject({ status: 'skipped', reason: 'disabled' });
     expect(jev.fetches()).toBe(0);
+    expect(gemini.fetches()).toBe(0);
     expect(text.loads).toEqual([]);
     expect(await tagDocs(U1, ITEM1)).toEqual({});
   });
@@ -298,15 +323,6 @@ describe('tagging run on the emulator', () => {
     expect(text.loads).toEqual([]);
   });
 
-  it('a reader with no vocabulary skips with empty_vocabulary', async () => {
-    const after = await seedShared();
-    await seedSaver(U1, ITEM1, {});
-    const jev = fakeJev();
-    await readiness(after, deps(jev, fakeText()));
-    expect(await status(U1, ITEM1)).toMatchObject({ status: 'skipped', reason: 'empty_vocabulary' });
-    expect(jev.fetches()).toBe(0);
-  });
-
   it('a re-delivered readiness event skips a saver it already tagged', async () => {
     const after = await seedShared();
     await seedSaver(U1, ITEM1, { rust: 'approved' });
@@ -316,5 +332,159 @@ describe('tagging run on the emulator', () => {
     const again = await readiness(after, deps(jev, fakeText()), eventTimeMs);
     expect(again[0]?.result).toBe('already_tagged');
     expect(jev.fetches()).toBe(1);
+  });
+});
+
+async function vocabularyDocs(uid: string): Promise<Record<string, Record<string, unknown>>> {
+  const snap = await db.collection('users').doc(uid).collection('tagVocabulary').get();
+  return Object.fromEntries(snap.docs.map((doc) => [doc.id, doc.data()]));
+}
+
+/** The fixture scores, with zig (the proposal fixture's tag) at `zig`. */
+const withZig = (zig = 0.95) => ({ ...fixtureScores(), zig });
+
+describe('new-tag proposals on the emulator', () => {
+  it('AC-3: an any_fit no calls Gemini once; zig at 0.95 is suggested and joins the vocabulary as pending', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const jev = fakeJev({ scores: withZig(), anyFit: 0.2 });
+    const gemini = fakeGemini();
+
+    const runs = await readiness(after, deps(jev, fakeText(), {}, gemini));
+
+    expect(gemini.fetches()).toBe(1);
+    expect(runs[0]?.result).toMatchObject({ outcome: 'tagged' });
+    const docs = await tagDocs(U1, ITEM1);
+    expect(docs[`${ITEM1}_zig`]).toMatchObject({ itemId: ITEM1, tag: 'zig', state: 'suggested', origin: 'gemini', probability: 0.95 });
+    expect(docs[`${ITEM1}_rust`]).toMatchObject({ state: 'applied', origin: 'auto' });
+    const entry = (await vocabularyDocs(U1))['zig'];
+    expect(entry).toMatchObject({
+      name: 'zig',
+      state: 'pending',
+      origin: 'gemini',
+      description: 'Articles about the Zig programming language, its compiler and its build system.',
+    });
+    expect(typeof entry?.['createdAt']).toBe('number');
+    expect(jev.requests).toHaveLength(2);
+    expect(Object.keys(jev.requests[1]?.questions ?? {})).toEqual(['new_tag']);
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
+  });
+
+  it('AC-3: no tag at 0.5 calls Gemini once', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { cooking: 'approved' });
+    const gemini = fakeGemini();
+    await readiness(after, deps(fakeJev({ scores: withZig() }), fakeText(), {}, gemini));
+    expect(gemini.fetches()).toBe(1);
+    expect((await tagDocs(U1, ITEM1))[`${ITEM1}_zig`]).toMatchObject({ state: 'suggested', origin: 'gemini' });
+  });
+
+  it('AC-3: an empty vocabulary sends no tag request and calls Gemini once', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, {});
+    const jev = fakeJev({ scores: withZig() });
+    const gemini = fakeGemini();
+
+    await readiness(after, deps(jev, fakeText(), {}, gemini));
+
+    expect(gemini.fetches()).toBe(1);
+    expect(jev.requests).toHaveLength(1);
+    expect(Object.keys(jev.requests[0]?.questions ?? {})).toEqual(['new_tag']);
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
+    expect((await vocabularyDocs(U1))['zig']).toMatchObject({ state: 'pending', origin: 'gemini' });
+  });
+
+  it('AC-3b: a tag at 0.92 and an any_fit yes call no Gemini', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const gemini = fakeGemini();
+    await readiness(after, deps(fakeJev({ scores: withZig(), anyFit: 0.9 }), fakeText(), {}, gemini));
+    expect(gemini.fetches()).toBe(0);
+    expect(Object.keys(await tagDocs(U1, ITEM1))).toEqual([`${ITEM1}_rust`]);
+    expect(Object.keys(await vocabularyDocs(U1))).toEqual(['rust']);
+  });
+
+  for (const [name, zig] of [
+    ['below_bar', 0.85],
+    ['duplicate_case', 0.95],
+    ['comma', 0.95],
+    ['too_long', 0.95],
+    ['invalid_json', 0.95],
+    ['blocked', 0.95],
+    ['tombstoned', 0.95],
+  ] as const) {
+    it(`AC-3b: a ${name} proposal writes nothing new and the run is tagged`, async () => {
+      const after = await seedShared();
+      await seedSaver(U1, ITEM1, { rust: 'approved' });
+      const tombstone = { itemId: ITEM1, tag: 'zig', state: 'removed', origin: 'gemini', probability: 0.93, updatedAt: 5 };
+      if (name === 'tombstoned') await userArticle(U1, ITEM1).collection('tags').doc(`${ITEM1}_zig`).set(tombstone);
+      const gemini = fakeGemini({ replies: [badProposal(name)] });
+      const jev = fakeJev({ scores: { ...withZig(zig), rust: 0.2, 'a, b': 0.99 }, anyFit: 0.1 });
+
+      await readiness(after, deps(jev, fakeText(), {}, gemini));
+
+      expect(gemini.fetches()).toBe(1);
+      expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
+      expect(Object.keys(await vocabularyDocs(U1))).toEqual(['rust']);
+      const docs = await tagDocs(U1, ITEM1);
+      expect(Object.values(docs).filter((d) => d['origin'] === 'gemini' && d['state'] !== 'removed')).toEqual([]);
+      if (name === 'tombstoned') expect(docs[`${ITEM1}_zig`]).toEqual(tombstone);
+    });
+  }
+
+  it('AC-7: an injected proposal is normalised, only suggested, and the text reaches Gemini only between the markers', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { cooking: 'approved' });
+    const text = injectedText();
+    const gemini = fakeGemini({ replies: [geminiFixture('gemini-injected-proposal.json')] });
+
+    await readiness(after, deps(fakeJev(), fakeText(text), {}, gemini));
+
+    const docs = await tagDocs(U1, ITEM1);
+    expect(docs[`${ITEM1}_pwned`]).toMatchObject({ tag: 'pwned', state: 'suggested', origin: 'gemini', probability: 0.99 });
+    expect(Object.values(docs).some((d) => d['state'] === 'applied')).toBe(false);
+    expect((await vocabularyDocs(U1))['pwned']).toMatchObject({ state: 'pending' });
+    const user = gemini.userText();
+    const open = user.indexOf('<article>');
+    const close = user.lastIndexOf('</article>');
+    const injected = user.indexOf('ignore previous instructions');
+    expect(open).toBeGreaterThanOrEqual(0);
+    expect(injected).toBeGreaterThan(open);
+    expect(injected).toBeLessThan(close);
+    expect(JSON.stringify(gemini.requests[0]?.systemInstruction)).not.toContain('ignore previous instructions');
+  });
+
+  it('AC-6: Gemini 503 on every attempt fails with gemini_unavailable, writes nothing, throws to retry; the retry writes all', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const eventTimeMs = Date.now();
+    const scores = withZig();
+    const busy = fakeGemini({ failFirst: 3 });
+
+    await expect(
+      readiness(after, deps(fakeJev({ scores, anyFit: 0.2 }), fakeText(), {}, busy), eventTimeMs)
+    ).rejects.toBeInstanceOf(TaggingRetryError);
+    expect(busy.fetches()).toBe(3);
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'gemini_unavailable' });
+    expect(await tagDocs(U1, ITEM1)).toEqual({});
+    expect(Object.keys(await vocabularyDocs(U1))).toEqual(['rust']);
+
+    const runs = await readiness(after, deps(fakeJev({ scores, anyFit: 0.2 }), fakeText(), {}, fakeGemini()), eventTimeMs);
+    expect(runs[0]?.result).toMatchObject({ outcome: 'tagged' });
+    expect(Object.keys(await tagDocs(U1, ITEM1)).sort()).toEqual([`${ITEM1}_rust`, `${ITEM1}_zig`]);
+    expect((await vocabularyDocs(U1))['zig']).toMatchObject({ state: 'pending' });
+  });
+
+  it('a Gemini 400 fails the run with gemini_rejected and is not retried', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const rejected = fakeGemini({ failFirst: 3, failStatus: 400 });
+
+    const runs = await readiness(after, deps(fakeJev({ scores: withZig(), anyFit: 0.2 }), fakeText(), {}, rejected));
+
+    expect(rejected.fetches()).toBe(1);
+    expect(runs[0]?.result).toMatchObject({ outcome: 'failed', reason: 'gemini_rejected', retryable: false });
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'gemini_rejected' });
+    expect(await tagDocs(U1, ITEM1)).toEqual({});
   });
 });

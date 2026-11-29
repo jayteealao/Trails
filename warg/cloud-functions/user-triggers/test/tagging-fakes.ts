@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 
 import { TAGGING_DEFAULTS, type TaggingConfig } from '../src/tagging/config.js';
+import { askGemini } from '../src/tagging/gemini-client.js';
 import { askJev, type JevRequest } from '../src/tagging/jev-client.js';
+import { ANY_FIT_KEY } from '../src/tagging/questions.js';
 import type { TaggingDeps } from '../src/tagging/run.js';
 
 /**
@@ -51,6 +53,70 @@ function nameOf(instructions: string): string | undefined {
   return /^Does the tag "(.*)" fit `article`\?$/.exec(instructions)?.[1];
 }
 
+/** A synthetic generateContent reply body from fixtures/. */
+export function geminiFixture(name: string): unknown {
+  return JSON.parse(readFileSync(fixtureUrl(name), 'utf8'));
+}
+
+/** One case of fixtures/gemini-bad-proposals.json. */
+export function badProposal(name: string): unknown {
+  const parsed = geminiFixture('gemini-bad-proposals.json');
+  const cases = typeof parsed === 'object' && parsed !== null && 'cases' in parsed ? parsed.cases : undefined;
+  const reply = typeof cases === 'object' && cases !== null && name in cases ? Reflect.get(cases, name) : undefined;
+  if (reply === undefined) throw new Error(`no bad proposal ${name}`);
+  return reply;
+}
+
+export interface FakeGemini {
+  askGemini: TaggingDeps['askGemini'];
+  /** Every request body that reached the fake network, in order. */
+  requests: Array<{ systemInstruction: { parts: { text: string }[] }; contents: { parts: { text: string }[] }[] }>;
+  /** Fetch calls made, retries included. */
+  fetches: () => number;
+  /** The text of the user turn of request n. */
+  userText: (n?: number) => string;
+}
+
+/**
+ * A Gemini service that answers each fetch with the next of `replies` (a
+ * generateContent body; the last one repeats), default the proposal fixture.
+ * `failFirst` fetches answer `failStatus` (503) first; `hang` makes every
+ * fetch wait until the client's timeout aborts it. The real client runs over
+ * it with 3 attempts and no backoff.
+ */
+export function fakeGemini(
+  options: { replies?: unknown[]; failFirst?: number; failStatus?: number; hang?: boolean } = {}
+): FakeGemini {
+  const replies = options.replies ?? [geminiFixture('gemini-proposal-response.json')];
+  const requests: FakeGemini['requests'] = [];
+  let fetches = 0;
+  let answered = 0;
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    fetches++;
+    if (typeof init?.body === 'string') requests.push(JSON.parse(init.body));
+    if (options.hang) {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    }
+    if (fetches <= (options.failFirst ?? 0)) return new Response('unavailable', { status: options.failStatus ?? 503 });
+    const reply = replies[Math.min(answered, replies.length - 1)];
+    answered++;
+    return new Response(JSON.stringify(reply), { status: 200 });
+  };
+  return {
+    requests,
+    fetches: () => fetches,
+    userText: (n = 0) => requests[n]?.contents[0]?.parts[0]?.text ?? '',
+    askGemini: (request, config) =>
+      askGemini(
+        { apiUrl: config.geminiApiUrl, apiKey: 'test-gemini-key', model: config.geminiModel, timeoutMs: 50, maxAttempts: 3, backoffMs: 0 },
+        request,
+        fetchImpl
+      ),
+  };
+}
+
 export interface FakeJev {
   askJev: TaggingDeps['askJev'];
   /** Every request body that reached the fake network, in order. */
@@ -63,10 +129,17 @@ export interface FakeJev {
  * A Jev service that answers each question from `scores` by its tag name.
  * `failFirst` fetches answer 529 first; `hang` makes every fetch wait until
  * the client's timeout aborts it; `extra` adds answers under keys that were
- * not sent.
+ * not sent; `anyFit` answers the "does any tag fit?" question (unanswered
+ * when absent). A proposed tag is scored by its name from `scores` too.
  */
 export function fakeJev(
-  options: { scores?: Record<string, number>; failFirst?: number; hang?: boolean; extra?: Record<string, number> } = {}
+  options: {
+    scores?: Record<string, number>;
+    failFirst?: number;
+    hang?: boolean;
+    extra?: Record<string, number>;
+    anyFit?: number;
+  } = {}
 ): FakeJev {
   const scores = options.scores ?? fixtureScores();
   const requests: JevRequest[] = [];
@@ -88,6 +161,7 @@ export function fakeJev(
         const p = name === undefined ? undefined : scores[name];
         if (p !== undefined) answers[key] = { noul: p };
       }
+      if (ANY_FIT_KEY in body.questions && options.anyFit !== undefined) answers[ANY_FIT_KEY] = { noul: options.anyFit };
     }
     for (const [key, p] of Object.entries(options.extra ?? {})) answers[key] = { noul: p };
     return new Response(JSON.stringify({ answers, usage: { input_tokens: 1234 } }), { status: 200 });
