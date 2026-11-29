@@ -580,6 +580,78 @@ random (`openssl rand -base64 24`), and, if the dashboard is reachable from the
 open internet, add a Cloudflare rate-limiting rule on its hostname for
 responses with status 401.
 
+### Article tagging
+
+Two Firestore triggers of `user-triggers` tag a reader's saved article with
+the reader's own tags, scored by the TypeSafe model (Jev):
+
+- `onSharedArticleReadable` runs when a shared article's readability archive
+  succeeds (`archives.readability.status` turns to `success`). It finds every
+  reader whose article links to it (`canonicalId`) and tags each one.
+- `onUserArticleLinked` runs when a reader's article is linked to a shared
+  article (`canonicalId` appears). When that article is already readable, it
+  tags this reader; otherwise the first trigger does once the text exists.
+
+A run sends the readability text (cut at a word boundary) and one question per
+tag of the reader's vocabulary (`users/{uid}/tagVocabulary`), then writes the
+tag docs and the article's tagging status
+(`users/{uid}/articles/{itemId}/tagging/status`: `tagged`, `failed` or
+`skipped` with a reason). An approved tag at or above the apply bar is applied
+and marked automatic; a tag between the bars, and a pending tag at or above
+the suggest bar, is suggested; a tag the reader removed or dismissed is never
+written again. A run never writes the shared article or the reader's article,
+so it cannot change an archive. A run that fails because the model service is
+busy or down, or the text cannot be read, is retried by re-delivery of its
+event for 6 hours, then recorded as `failed` / `retry_exhausted`. Each run logs
+a `tagging_run` line, each model request a `jev_call` line and each scheduling
+choice a `tagging_scheduled` line (no article text, title, URL or tag name):
+
+```bash
+gcloud logging read 'jsonPayload.event="tagging_run"' --project trails-e428e --limit 5
+```
+
+Settings (`cloud-functions/user-triggers/.env`; each has a default, see
+`.env.example`):
+
+| Param | Default | What it does |
+|---|---|---|
+| `TAGGING_ENABLED` | `false` | The kill switch. `false`: no text is read, no model request is made, and the status says `skipped` / `disabled`. |
+| `JEV_MODEL` | `jev-1.14.0` | The model. |
+| `TAG_APPLY_THRESHOLD` | `0.7` | An approved tag at or above it is applied. |
+| `TAG_SUGGEST_THRESHOLD` | `0.5` | A tag at or above it, and below the apply bar, is suggested. Must be below the apply bar. |
+| `TAGGING_MAX_TEXT_CHARS` | `60000` | Characters of article text sent per article. |
+| `JEV_API_URL` | `https://api.typesafe.ai` | The model service. |
+
+A change of any of them is a `.env` edit and a functions deploy. To stop
+tagging at once, set `TAGGING_ENABLED=false` and deploy the functions.
+
+The key `TYPESAFE_API_KEY` is a Secret Manager secret bound only to the two
+tagging triggers. `deploy.sh` refuses the `user-triggers` deploy until it has
+an enabled version, so set it before the first deploy that carries tagging:
+
+```bash
+firebase functions:secrets:set TYPESAFE_API_KEY --project trails-e428e
+```
+
+The readiness trigger finds the readers with a collection-group query on
+`canonicalId`, which needs the index override of
+`../firebase/firestore.indexes.json`. It deploys with the rules
+(`firestore:rules,firestore:indexes,storage`). Without it the query fails and
+the event is retried until the window ends. The functions also read the
+readability object from the archive bucket, so their runtime service account
+needs read access to it; without it runs record `failed` / `text_unavailable`.
+
+Order of the first rollout, from `warg/`:
+
+1. Set `TYPESAFE_API_KEY` (above).
+2. Deploy the functions and the rules, with tagging still off:
+   `pnpm run deploy -- --functions-only --with-rules`. Wait until the
+   `canonicalId` index shows as enabled in the Firebase console (Firestore,
+   Indexes, Single field).
+3. Set `TAGGING_ENABLED=true` in `cloud-functions/user-triggers/.env` and run
+   `pnpm run deploy -- --functions-only`.
+4. Share one article and read its status doc and tag docs.
+
 ## Merging duplicate shared articles
 
 Older shares of one link with different tracking parameters (`utm_*`, `fbclid`,
