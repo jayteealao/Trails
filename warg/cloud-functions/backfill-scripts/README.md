@@ -40,17 +40,25 @@ in the report, is in [Re-deriving article links](../../README.md#re-deriving-art
 
 ## Preconditions
 
-1. **Application Default Credentials** with access to `trails-e428e`:
+1. **`BACKFILL_PROJECT_ID`** names the Firebase project to target. It is
+   required on every path, the emulator included: there is no default and no
+   fallback to the gcloud or ADC project, and a run without it refuses to start
+   and names the variable (`src/firebase.ts`, `requireProjectId()`).
+
+2. **Application Default Credentials** with access to that project:
 
    ```sh
    gcloud auth application-default login
    ```
 
-   `initializeApp()` is called with no credential argument and picks up ADC.
-   Without it, the first Firestore call fails with an auth error (not a bug in
-   these scripts).
+   `initializeApp()` gets the project from `BACKFILL_PROJECT_ID` and no
+   credential argument, so it picks up ADC. Without it, the first Firestore
+   call fails with an auth error (not a bug in these scripts).
 
-2. **Node 22** and a built `dist/` (the scripts are plain compiled JS):
+   For a local run against the emulator, copy `.env.example` to `.env` and
+   load it: `node --env-file=.env dist/<script>.js`.
+
+3. **Node 22** and a built `dist/` (the scripts are plain compiled JS):
 
    ```sh
    pnpm --filter @warg/backfill-scripts build
@@ -62,7 +70,7 @@ Every write/delete script calls `assertTargetEnv()` before touching data:
 
 - If `FIRESTORE_EMULATOR_HOST` is set, it logs `targeting EMULATOR <host>` and
   proceeds immediately.
-- Otherwise it logs `targeting PRODUCTION trails-e428e` and waits **5 seconds**
+- Otherwise it logs `targeting PRODUCTION <BACKFILL_PROJECT_ID>` and waits **5 seconds**
   (Ctrl-C to abort) before continuing. Pass `--yes` to skip the wait in a
   non-interactive context.
 
