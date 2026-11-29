@@ -18,6 +18,7 @@ import { TaggingConfigError } from './tagging/config.js';
 import { askGemini } from './tagging/gemini-client.js';
 import { askJev } from './tagging/jev-client.js';
 import { loadReadabilityText } from './tagging/readability-text.js';
+import { handleVocabularyWritten } from './tagging/description.js';
 import type { TaggingDeps } from './tagging/run.js';
 import { handleSharedArticleReadable, handleUserArticleLinked } from './tagging/triggers.js';
 
@@ -138,7 +139,7 @@ const taggingDeps: TaggingDeps = {
 export const onSharedArticleReadable = onDocumentWritten(
   {
     document: 'articles/{articleId}',
-    secrets: [TYPESAFE_API_KEY],
+    secrets: [TYPESAFE_API_KEY, GEMINI_API_KEY],
     // A run that failed for a passing reason throws inside the tagging retry
     // window, so the event is delivered again with backoff.
     retry: true,
@@ -169,7 +170,7 @@ export const onSharedArticleReadable = onDocumentWritten(
 export const onUserArticleLinked = onDocumentWritten(
   {
     document: 'users/{userId}/articles/{itemId}',
-    secrets: [TYPESAFE_API_KEY],
+    secrets: [TYPESAFE_API_KEY, GEMINI_API_KEY],
     retry: true,
     timeoutSeconds: 300,
   },
@@ -184,6 +185,38 @@ export const onUserArticleLinked = onDocumentWritten(
         eventTimeMs: Date.parse(event.time),
       },
       taggingDeps
+    );
+    return null;
+  }
+);
+
+/**
+ * Firestore trigger: a vocabulary entry of a reader was written. When the
+ * entry has no description yet, its description is built once from the
+ * reader's articles that carry the tag.
+ *
+ * Trigger path: users/{userId}/tagVocabulary/{name}
+ * Event: onWrite
+ */
+export const onTagVocabularyWritten = onDocumentWritten(
+  {
+    document: 'users/{userId}/tagVocabulary/{name}',
+    secrets: [GEMINI_API_KEY],
+    // A passing Gemini failure throws inside the tagging retry window, so the
+    // event is delivered again with backoff.
+    retry: true,
+    timeoutSeconds: 300,
+  },
+  async (event) => {
+    await handleVocabularyWritten(
+      {
+        db: getFirestore(),
+        userId: event.params.userId,
+        name: event.params.name,
+        after: event.data?.after.data(),
+        eventTimeMs: Date.parse(event.time),
+      },
+      { askGemini: taggingDeps.askGemini }
     );
     return null;
   }
