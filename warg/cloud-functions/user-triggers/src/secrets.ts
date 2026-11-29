@@ -22,13 +22,18 @@ export function requireSecret(param: { name: string; value(): string }): string 
   return value;
 }
 
+/** Returns the deploy configuration value, or throws an error that names the param when it is empty. */
+export function requireConfig(param: { name: string; value(): string }): string {
+  const value = param.value();
+  if (!value) {
+    throw new Error(`${param.name} is not configured; set it in the function's deploy configuration`);
+  }
+  return value;
+}
+
 /** The gateway URL, or an error that names GATEWAY_URL when it is not configured. */
 export function getGatewayUrl(): string {
-  const url = GATEWAY_URL.value();
-  if (!url) {
-    throw new Error("GATEWAY_URL is not configured; set it in the function's deploy configuration");
-  }
-  return url;
+  return requireConfig(GATEWAY_URL);
 }
 
 /** The gateway /begin client configuration, read at call time. Throws before any network call when the public key is empty. */
