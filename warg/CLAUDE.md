@@ -238,7 +238,7 @@ This project does not use a single mutable “status” field as the source of t
 - The logger exposes a canonical JSON view per request (request metadata + events + artifacts + derived summary).
 - “Derived summary” is computed from events and is a cache for fast reads; it is not authoritative truth.
 - Internal workers call logger via service bindings.
-- External services (e.g., Google Cloud Function) call `gateway` `/internal/event`, which forwards to logger (logger remains private).
+- External services (the archive-gateway Cloud Function, `cloud-functions/archive-gateway/src/gateway-client.ts`) call `gateway` `POST /internal/log` with the internal API key (`X-Internal-API-Key`), which forwards to logger (logger remains private).
 
 Rules:
 - Keep event payloads small and structured (put details in `data`).
