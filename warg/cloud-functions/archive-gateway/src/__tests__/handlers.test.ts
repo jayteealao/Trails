@@ -31,6 +31,7 @@ process.env['CF_ACCESS_CLIENT_ID'] = 'cf-id';
 process.env['CF_ACCESS_CLIENT_SECRET'] = 'cf-secret';
 process.env['GATEWAY_URL'] = 'https://gateway.test';
 process.env['GCS_BUCKET'] = BUCKET;
+process.env['GCS_PROJECT_ID'] = 'test-project';
 
 let fake = makeFakeFirestore();
 const storage = makeFakeStorage();
@@ -572,4 +573,56 @@ test('finalize of an uploaded AI Markdown archive marks its archive entry stored
   const data = fake.writes[0]!.data as Record<string, unknown>;
   assert.deepEqual(data['archives.ai_markdown'], stored(AI_MARKDOWN_PATH));
   assertCanonicalFields(fake.writes[0]!.data);
+});
+
+/** Runs `fn` with `name` set to `value` (or deleted when undefined), then puts the staged value back. */
+async function withVar(name: string, value: string | undefined, fn: () => Promise<void>) {
+  const saved = process.env[name];
+  if (value === undefined) Reflect.deleteProperty(process.env, name);
+  else process.env[name] = value;
+  try {
+    await fn();
+  } finally {
+    if (saved === undefined) Reflect.deleteProperty(process.env, name);
+    else process.env[name] = saved;
+  }
+}
+
+const MISSING_CONFIG: Array<{ name: string; path: string; body: () => Record<string, unknown> }> = [
+  { name: 'GCS_BUCKET', path: '/create-upload', body: uploadBody },
+  { name: 'GCS_BUCKET', path: '/finalize', body: finalizeBody },
+  { name: 'GCS_PROJECT_ID', path: '/create-upload', body: uploadBody }
+];
+
+for (const { name, path, body } of MISSING_CONFIG) {
+  test(`${path} with ${name} empty answers 500 naming it and writes nothing`, async () => {
+    await withVar(name, '', async () => {
+      const out = await send(gatewayRequest({ path, key: KEY, body: body() }));
+      assert.equal(out.status, 500);
+      const answer = out.body as { error: string; message: string };
+      assert.equal(answer.error, 'Internal error');
+      assert.match(answer.message, new RegExp(`${name} is not configured`));
+      assert.deepEqual(fake.writes, []);
+      assert.equal(fake.docs.size, 0);
+      assert.deepEqual(storage.state.calls, []);
+    });
+  });
+}
+
+test('create-upload with GATEWAY_URL unset still answers, sends no log and names the var in the error log', async () => {
+  const realError = console.error;
+  const errors: string[] = [];
+  console.error = (...args: unknown[]) => {
+    errors.push(args.map((a) => (a instanceof Error ? a.message : String(a))).join(' '));
+  };
+  try {
+    await withVar('GATEWAY_URL', undefined, async () => {
+      const out = await send(gatewayRequest({ path: '/create-upload', key: KEY, body: FULL_UPLOAD }));
+      assert.deepEqual(out, UPLOAD_ANSWER);
+    });
+  } finally {
+    console.error = realError;
+  }
+  assert.deepEqual(logs.state.posts, []);
+  assert.ok(errors.some((line) => /GATEWAY_URL is not configured/.test(line)), errors.join(' | '));
 });
