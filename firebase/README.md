@@ -215,6 +215,27 @@ reuses the grace end of the released rules, so a rollback never moves it.
 The snapshot above is the deeper pre-marker baseline, kept only as a recovery
 reference; it holds no placeholder, so the script will not deploy it as is.
 
+## Tag documents
+
+The rules hold the shared tag contract,
+[`../shared-types/TagSchema.md`](../shared-types/TagSchema.md), for three paths:
+
+- `users/{uid}/articles/{itemId}/tags/{itemId}_{tag}` — one doc per tag on an
+  article. The owner writes only the contract fields, never `probability`, and
+  `origin` only as `manual`; a removal is the same doc with `state: removed`.
+- `users/{uid}/tagVocabulary/{name}` — the user's tags, approved or pending. The
+  owner never writes `description`.
+- `users/{uid}/articles/{itemId}/tagging/status` — how the last tagging run
+  ended. The owner reads it; no client writes it.
+
+`probability`, an `origin` of `auto` or `gemini`, the vocabulary `description`
+and the tagging status are written only by the backend (Admin SDK). The rules
+still accept the tag docs that today's app writes (`itemId`, `tag`,
+`sortId: null`, `type: null`), so they need no ship order: deploy them before
+or after the app. The rules tests in `test/firestore-rules.test.ts` cover each
+line, and the drift check fails when a field or a state of the contract is
+missing from the rules.
+
 ## Archive content reads (GCS bucket lockdown)
 
 Archive **content** (the rendered / readability / markdown / singlefile /
