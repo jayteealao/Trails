@@ -1,6 +1,7 @@
 import type { LogEvent, EventType, LogLevel, EventSource } from './types.js';
 import { postGatewayInternalLog } from './gateway-client.js';
 import { GATEWAY_LOG_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET } from './secrets.js';
+import { gatewayUrl } from './config.js';
 
 /**
  * Log an event to the gateway's internal log endpoint.
@@ -29,8 +30,9 @@ export async function logEvent(
   try {
     await postGatewayInternalLog(
       {
-        // Read per call: secrets are bound at run time, not at module load.
-        gatewayUrl: process.env['GATEWAY_URL'] ?? 'https://gateway.jayteealao.workers.dev',
+        // Read per call: secrets and params are bound at run time, not at module
+        // load. A missing GATEWAY_URL throws here and is logged by name below.
+        gatewayUrl: gatewayUrl(),
         // The gateway worker's own internal key, held under its own name so
         // the old shared function key can be destroyed without cutting logging.
         internalApiKey: GATEWAY_LOG_KEY.value(),
