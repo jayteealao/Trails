@@ -7,24 +7,40 @@ import {
   VOCABULARY_STATES,
   tagDocId,
   type ArticleTagDoc,
+  type TagVocabularyDoc,
   type TaggingStatus,
   type TaggingStatusDoc,
 } from '@warg/shared/tag-contract';
+import { isDuplicateName, normaliseTagName } from './candidate.js';
 import { TaggingConfigError, readTaggingConfig, type TaggingConfig } from './config.js';
-import { decideTag, taggingStartGate } from './decide.js';
+import { decideTag, noneFit, taggingStartGate } from './decide.js';
+import { GeminiRejectedError, GeminiUnavailableError, type GeminiReply, type GeminiRequest } from './gemini-client.js';
+import { buildProposalRequest, parseProposal } from './gemini-prompts.js';
 import { JevRejectedError, JevUnavailableError, type JevAnswer, type JevRequest } from './jev-client.js';
-import { logJevCall, logTaggingRun, type TaggingTrigger } from './log.js';
-import { buildJevRequest, truncateText, type VocabularyEntry } from './questions.js';
+import { logGeminiCall, logJevCall, logTaggingRun, type ProposalOutcome, type TaggingTrigger } from './log.js';
+import {
+  ANY_FIT_KEY,
+  NEW_TAG_KEY,
+  buildCandidateRequest,
+  buildJevRequest,
+  truncateText,
+  type VocabularyEntry,
+} from './questions.js';
 import { TextUnavailableError } from './readability-text.js';
 
 /**
  * One tagging run: one reader, one saved article. It scores every tag of the
  * reader's vocabulary against the article's readability text in one model
- * request, then writes the tag docs and the tagging status in one transaction.
+ * request. When none of the tags fit (or there are none), it asks Gemini for
+ * one new tag, scores that name with a second Jev request, and keeps it only
+ * at or above the new-tag bar, as a suggestion and a pending vocabulary entry.
+ * The tag docs, the new entry and the tagging status are written in one
+ * transaction, so a failure anywhere writes nothing and a retry writes it all.
  *
- * The run writes only under users/{uid}/articles/{itemId}/tags and
- * users/{uid}/articles/{itemId}/tagging. It never writes the shared article or
- * the user article, so a run, failed or not, never changes the archive.
+ * The run writes only under users/{uid}/articles/{itemId}/tags,
+ * users/{uid}/articles/{itemId}/tagging and users/{uid}/tagVocabulary. It never
+ * writes the shared article or the user article, so a run, failed or not,
+ * never changes the archive.
  */
 
 /** At most this many vocabulary entries are scored in one run, so one transaction holds every write. */
@@ -37,6 +53,8 @@ export interface TaggingDeps {
   loadText: (gcsPath: string) => Promise<string>;
   /** One model request. Throws `JevUnavailableError`, `JevRejectedError` or `TaggingConfigError`. */
   askJev: (request: JevRequest, config: TaggingConfig) => Promise<JevAnswer>;
+  /** One Gemini request. Throws `GeminiUnavailableError`, `GeminiRejectedError` or `TaggingConfigError`. */
+  askGemini: (request: GeminiRequest, config: TaggingConfig) => Promise<GeminiReply>;
   nowMs?: () => number;
 }
 
@@ -141,7 +159,9 @@ function articleTitle(sharedArticle: Record<string, unknown> | undefined): strin
 function classifyFailure(error: unknown): { reason: string; retryable: boolean } | undefined {
   if (error instanceof JevUnavailableError) return { reason: 'jev_unavailable', retryable: true };
   if (error instanceof TextUnavailableError) return { reason: 'text_unavailable', retryable: true };
+  if (error instanceof GeminiUnavailableError) return { reason: 'gemini_unavailable', retryable: true };
   if (error instanceof JevRejectedError) return { reason: 'jev_rejected', retryable: false };
+  if (error instanceof GeminiRejectedError) return { reason: 'gemini_rejected', retryable: false };
   if (error instanceof TaggingConfigError) return { reason: 'config_invalid', retryable: false };
   return undefined;
 }
@@ -157,6 +177,8 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   const now = deps.nowMs ?? Date.now;
   const started = now();
   let counts: TaggingCounts = { ...EMPTY_COUNTS };
+  let geminiCalled = false;
+  let proposalOutcome: ProposalOutcome | undefined;
 
   const finish = async (outcome: TaggingOutcome, writeTheStatus = true): Promise<TaggingOutcome> => {
     if (writeTheStatus && outcome.outcome !== 'tagged') {
@@ -170,7 +192,8 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
       ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
       attempt,
       ...outcome.counts,
-      geminiCalled: false,
+      geminiCalled,
+      ...(proposalOutcome === undefined ? {} : { proposalOutcome }),
       durationMs: now() - started,
     });
     return outcome;
@@ -207,17 +230,68 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
     return fail(error);
   }
 
-  const { request, keyToTag } = buildJevRequest(config.model, { title: articleTitle(sharedArticle), text }, vocabulary.entries);
-  const callLog = { itemId, model: config.model, questionCount: keyToTag.size, inputChars: text.length };
-  let answer: JevAnswer;
-  try {
-    answer = await deps.askJev(request, config);
-    logJevCall({ ...callLog, status: answer.status, retries: answer.retries, latencyMs: answer.latencyMs });
-  } catch (error) {
-    if (error instanceof JevUnavailableError || error instanceof JevRejectedError) {
-      logJevCall({ ...callLog, status: error.status, retries: error.retries, latencyMs: error.latencyMs });
+  const article = { title: articleTitle(sharedArticle), text };
+
+  /** One Jev request; a failure is logged as a `jev_call` and thrown on. */
+  const ask = async (request: JevRequest): Promise<JevAnswer> => {
+    const callLog = { itemId, model: config.model, questionCount: Object.keys(request.questions).length, inputChars: text.length };
+    try {
+      const reply = await deps.askJev(request, config);
+      logJevCall({ ...callLog, status: reply.status, retries: reply.retries, latencyMs: reply.latencyMs });
+      return reply;
+    } catch (error) {
+      if (error instanceof JevUnavailableError || error instanceof JevRejectedError) {
+        logJevCall({ ...callLog, status: error.status, retries: error.retries, latencyMs: error.latencyMs });
+      }
+      throw error;
     }
-    return fail(error);
+  };
+
+  // An empty vocabulary has no tag to score: the run goes straight to a proposal.
+  let keyToTag = new Map<string, VocabularyEntry>();
+  let answers: Record<string, number> = {};
+  if (vocabulary.entries.length > 0) {
+    const built = buildJevRequest(config.model, article, vocabulary.entries);
+    keyToTag = built.keyToTag;
+    try {
+      answers = (await ask(built.request)).answers;
+    } catch (error) {
+      return fail(error);
+    }
+  }
+
+  let candidate: Candidate | undefined;
+  let geminiReply: GeminiReply | undefined;
+  const proposalLog = { itemId, purpose: 'propose' as const, model: config.geminiModel };
+  if (
+    noneFit({
+      vocabularySize: vocabulary.entries.length,
+      anyFit: answers[ANY_FIT_KEY],
+      probabilities: [...keyToTag.keys()].map((key) => answers[key]),
+      suggestThreshold: config.suggestThreshold,
+    })
+  ) {
+    geminiCalled = true;
+    try {
+      geminiReply = await deps.askGemini(
+        buildProposalRequest(article, vocabulary.entries.map((entry) => entry.name)),
+        config
+      );
+    } catch (error) {
+      if (error instanceof GeminiUnavailableError || error instanceof GeminiRejectedError) {
+        logGeminiCall({ ...proposalLog, status: error.status, retries: error.retries, latencyMs: error.latencyMs });
+      }
+      return fail(error);
+    }
+    const reply = geminiReply;
+    try {
+      const judged = await judgeProposal(reply, article, vocabulary.entries, config, ask);
+      if ('outcome' in judged) proposalOutcome = judged.outcome;
+      else candidate = judged;
+    } catch (error) {
+      logGeminiCall({ ...proposalLog, status: reply.status, retries: reply.retries, latencyMs: reply.latencyMs });
+      return fail(error);
+    }
   }
 
   const written = await db.runTransaction(async (tx) => {
@@ -225,11 +299,15 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
     if (!articleSnap.exists) return undefined;
     const tagsRef = userArticleRef(db, uid, itemId).collection(TAGS_COLLECTION);
     const existing = new Map((await tx.get(tagsRef)).docs.map((doc) => [doc.id, doc.data()]));
+    const vocabularyRef = candidate
+      ? db.collection('users').doc(uid).collection(TAG_VOCABULARY_COLLECTION).doc(candidate.name)
+      : undefined;
+    const vocabularyEntryExists = vocabularyRef ? (await tx.get(vocabularyRef)).exists : false;
     const at = now();
     const tally = { appliedCount: 0, suggestedCount: 0, tombstonedSkipped: 0 };
 
     for (const [key, entry] of keyToTag) {
-      const probability = answer.answers[key];
+      const probability = answers[key];
       const docId = tagDocId(itemId, entry.name);
       const stored = existing.get(docId);
       const decision = decideTag(stored, entry.state, probability, config);
@@ -248,14 +326,90 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
       // article-write-check: not-an-article (tag doc)
       tx.set(tagsRef.doc(docId), doc);
     }
+
+    let proposal: ProposalOutcome | undefined;
+    if (candidate && vocabularyRef) {
+      // A tag of that name on the article (a tombstone included), or an entry
+      // of that exact name that the run did not score, makes it a duplicate.
+      const articleTagNames = [...existing.values()].flatMap((data) =>
+        typeof data['tag'] === 'string' ? [data['tag']] : []
+      );
+      if (vocabularyEntryExists || isDuplicateName(candidate.name, articleTagNames)) {
+        proposal = 'duplicate';
+      } else {
+        const tagDoc: ArticleTagDoc = {
+          itemId,
+          tag: candidate.name,
+          state: 'suggested',
+          origin: 'gemini',
+          probability: candidate.probability,
+          updatedAt: at,
+        };
+        const vocabularyEntry: TagVocabularyDoc = {
+          name: candidate.name,
+          state: 'pending',
+          origin: 'gemini',
+          description: candidate.description,
+          createdAt: at,
+          updatedAt: at,
+        };
+        // article-write-check: not-an-article (tag doc)
+        tx.set(tagsRef.doc(tagDocId(itemId, candidate.name)), tagDoc);
+        // article-write-check: not-an-article (tag vocabulary)
+        tx.set(vocabularyRef, vocabularyEntry);
+        tally.suggestedCount++;
+        proposal = 'written';
+      }
+    }
     // article-write-check: not-an-article (tagging status)
     tx.set(statusRef(db, uid, itemId), statusDoc('tagged', undefined, at));
-    return tally;
+    return { tally, proposal };
   });
 
+  if (written?.proposal !== undefined) proposalOutcome = written.proposal;
+  if (geminiReply) {
+    logGeminiCall({
+      ...proposalLog,
+      status: geminiReply.status,
+      retries: geminiReply.retries,
+      latencyMs: geminiReply.latencyMs,
+      ...(proposalOutcome === undefined ? {} : { proposalOutcome }),
+    });
+  }
   if (!written) {
     return finish({ outcome: 'skipped', reason: 'article_deleted', retryable: false, counts }, false);
   }
-  counts = { ...counts, ...written };
+  counts = { ...counts, ...written.tally };
   return finish({ outcome: 'tagged', retryable: false, counts });
+}
+
+/** A proposed tag that passed every check that runs before the transaction. */
+interface Candidate {
+  name: string;
+  description: string;
+  probability: number;
+}
+
+/**
+ * The checks of a proposal before anything is written, in order: a usable
+ * reply, a safe name, not a spelling of a vocabulary name, and a Jev score of
+ * the name at or above the new-tag bar. A Jev failure is thrown.
+ */
+async function judgeProposal(
+  reply: GeminiReply,
+  article: { title: string; text: string },
+  entries: readonly VocabularyEntry[],
+  config: TaggingConfig,
+  ask: (request: JevRequest) => Promise<JevAnswer>
+): Promise<Candidate | { outcome: ProposalOutcome }> {
+  const proposal = parseProposal(reply);
+  if ('invalid' in proposal) return { outcome: 'rejected' };
+  const normalised = normaliseTagName(proposal.tag, config.tagNameMaxChars);
+  if ('reject' in normalised) return { outcome: 'rejected' };
+  const { name } = normalised;
+  if (isDuplicateName(name, entries.map((entry) => entry.name))) return { outcome: 'duplicate' };
+  const scored = await ask(buildCandidateRequest(config.model, article, name));
+  const probability = scored.answers[NEW_TAG_KEY];
+  if (probability === undefined || probability < config.newTagThreshold) return { outcome: 'below_bar' };
+  return { name, description: proposal.description, probability };
 }
