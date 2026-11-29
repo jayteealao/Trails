@@ -38,6 +38,8 @@ Two stacks that together form the Trails read-it-later app:
 
 ## Quick start
 
+On Windows, see [Developing on Windows](./docs/runbooks/windows-dev.md) for the shell, Gradle wrapper, pnpm/cf, search and emulator setup.
+
 Android:
 ```sh
 cd android
