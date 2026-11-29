@@ -12,6 +12,8 @@ const PROJECT_ID = 'demo-trails';
 // keeps the integration suite cross-platform — no shell env-var prefix needed.
 process.env['FIRESTORE_EMULATOR_HOST'] ??= '127.0.0.1:8080';
 process.env['GCLOUD_PROJECT'] ??= PROJECT_ID;
+// The scripts refuse to start without an explicit project; the suite targets the demo one.
+process.env['BACKFILL_PROJECT_ID'] ??= PROJECT_ID;
 
 let appCounter = 0;
 
