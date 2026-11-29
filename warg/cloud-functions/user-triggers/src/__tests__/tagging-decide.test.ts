@@ -47,26 +47,25 @@ test('below the suggest bar, or with no finite probability, nothing is written',
 
 // --- the start gate ---
 
-test('the kill switch is checked first: a disabled run skips even with no text and no vocabulary', () => {
-  assert.deepEqual(taggingStartGate({ enabled: false }, undefined, 0), { skip: 'disabled' });
-  assert.deepEqual(taggingStartGate({ enabled: false }, READABLE, 3), { skip: 'disabled' });
+test('the kill switch is checked first: a disabled run skips even with no text', () => {
+  assert.deepEqual(taggingStartGate({ enabled: false }, undefined), { skip: 'disabled' });
+  assert.deepEqual(taggingStartGate({ enabled: false }, READABLE), { skip: 'disabled' });
 });
 
 test('with no successful readability entry or no gs:// path the run skips before the vocabulary', () => {
-  assert.deepEqual(taggingStartGate({ enabled: true }, {}, 0), { skip: 'no_readability_text' });
+  assert.deepEqual(taggingStartGate({ enabled: true }, {}), { skip: 'no_readability_text' });
   assert.deepEqual(
-    taggingStartGate({ enabled: true }, { archives: { readability: { status: 'failed', gcs_path: 'gs://b/p' } } }, 3),
+    taggingStartGate({ enabled: true }, { archives: { readability: { status: 'failed', gcs_path: 'gs://b/p' } } }),
     { skip: 'no_readability_text' }
   );
   assert.deepEqual(
-    taggingStartGate({ enabled: true }, { archives: { readability: { status: 'success' } } }, 3),
+    taggingStartGate({ enabled: true }, { archives: { readability: { status: 'success' } } }),
     { skip: 'no_readability_text' }
   );
 });
 
-test('an empty vocabulary skips; otherwise the run goes ahead with the text path', () => {
-  assert.deepEqual(taggingStartGate({ enabled: true }, READABLE, 0), { skip: 'empty_vocabulary' });
-  assert.deepEqual(taggingStartGate({ enabled: true }, READABLE, 2), {
+test('a readable article goes ahead with the text path, whatever the vocabulary', () => {
+  assert.deepEqual(taggingStartGate({ enabled: true }, READABLE), {
     run: true,
     gcsPath: 'gs://bucket/archives/a/readability/output.md.gz',
   });

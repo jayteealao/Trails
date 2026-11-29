@@ -1,11 +1,12 @@
 import { readTagState, type VocabularyState } from '@warg/shared/tag-contract';
 
 /**
- * The two decisions of a tagging run, as pure functions: whether a run starts
- * at all, and what a scored tag becomes on the article.
+ * The decisions of a tagging run, as pure functions: whether a run starts at
+ * all, what a scored tag becomes on the article, and whether none of the
+ * reader's tags fit so a new tag is proposed.
  */
 
-export type StartSkip = 'disabled' | 'no_readability_text' | 'empty_vocabulary';
+export type StartSkip = 'disabled' | 'no_readability_text';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -26,19 +27,37 @@ export function readabilityGcsPath(sharedArticle: Record<string, unknown> | unde
 
 /**
  * Whether a run goes ahead, checked in this order: the kill switch, then the
- * readability text, then the vocabulary. A skipped run makes no storage read
- * and no model call.
+ * readability text. A skipped run makes no storage read and no model call. An
+ * empty vocabulary still runs: it goes straight to a new-tag proposal.
  */
 export function taggingStartGate(
   config: { enabled: boolean },
-  sharedArticle: Record<string, unknown> | undefined,
-  vocabularySize: number
+  sharedArticle: Record<string, unknown> | undefined
 ): { skip: StartSkip } | { run: true; gcsPath: string } {
   if (!config.enabled) return { skip: 'disabled' };
   const gcsPath = readabilityGcsPath(sharedArticle);
   if (!gcsPath) return { skip: 'no_readability_text' };
-  if (vocabularySize === 0) return { skip: 'empty_vocabulary' };
   return { run: true, gcsPath };
+}
+
+/** Below it, the answer to "does any tag fit?" is a no. */
+const ANY_FIT_BAR = 0.5;
+
+/**
+ * Whether none of the reader's tags fit the article, so a new tag is
+ * proposed: the vocabulary is empty, or the "does any tag fit?" answer is
+ * below 0.5, or no tag (tombstoned or not) reaches the suggest bar. A missing
+ * "any fit" answer decides nothing on its own; the bar still applies.
+ */
+export function noneFit(input: {
+  vocabularySize: number;
+  anyFit: number | undefined;
+  probabilities: readonly (number | undefined)[];
+  suggestThreshold: number;
+}): boolean {
+  if (input.vocabularySize === 0) return true;
+  if (input.anyFit !== undefined && input.anyFit < ANY_FIT_BAR) return true;
+  return !input.probabilities.some((p) => p !== undefined && Number.isFinite(p) && p >= input.suggestThreshold);
 }
 
 export interface Bars {

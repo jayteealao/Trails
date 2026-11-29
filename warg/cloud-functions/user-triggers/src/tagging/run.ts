@@ -188,10 +188,8 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   }
 
   // A disabled run reads nothing else: no vocabulary, no text, no model call.
-  const gateBeforeVocabulary = taggingStartGate(config, sharedArticle, 1);
-  if ('skip' in gateBeforeVocabulary) {
-    return finish({ outcome: 'skipped', reason: gateBeforeVocabulary.skip, retryable: false, counts });
-  }
+  const gate = taggingStartGate(config, sharedArticle);
+  if ('skip' in gate) return finish({ outcome: 'skipped', reason: gate.skip, retryable: false, counts });
 
   const vocabulary = await readVocabulary(db, uid);
   counts = {
@@ -200,8 +198,6 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
     vocabDropped: vocabulary.dropped,
     pendingCount: vocabulary.entries.filter((e) => e.state === 'pending').length,
   };
-  const gate = taggingStartGate(config, sharedArticle, vocabulary.entries.length);
-  if ('skip' in gate) return finish({ outcome: 'skipped', reason: gate.skip, retryable: false, counts });
 
   let text: string;
   try {
