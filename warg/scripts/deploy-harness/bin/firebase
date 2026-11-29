@@ -19,7 +19,7 @@ if [ "${1:-}" = "login:list" ]; then
   echo "Logged in as harness@example.invalid"
   exit 0
 fi
-if [ "${1:-} ${2:-} ${3:-}" = "deploy --only firestore:rules,storage" ]; then
+if [ "${1:-} ${2:-} ${3:-}" = "deploy --only firestore:rules,firestore:indexes,storage" ]; then
   cp firestore.rules "$state/uploaded-firestore.rules"
   if [ "${H_RULES_NOOP:-0}" != 1 ]; then
     cp firestore.rules "$state/released-firestore.rules"

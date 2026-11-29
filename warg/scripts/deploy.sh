@@ -132,7 +132,7 @@ set -euo pipefail
 # Required secrets per function (Secret Manager). required_function_secrets_for()
 # below is the list:
 #   archive-gateway:   ARCHIVE_GATEWAY_KEY, GATEWAY_LOG_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
-#   user-triggers:     PUBLIC_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
+#   user-triggers:     PUBLIC_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, TYPESAFE_API_KEY
 #   backfill-archiver: PUBLIC_API_KEY, BACKFILL_STATUS_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
 #   dashboard-api:     DASHBOARD_API_KEY
 # archive-gateway, backfill-archiver and dashboard-api also need
@@ -191,7 +191,7 @@ set -euo pipefail
 #              deploy and the end is the deploy start plus 30 days (a summary
 #              warning says so). A build copy of firebase/ (LF line endings,
 #              the placeholder replaced by the end) is deployed with
-#              `firebase deploy --only firestore:rules,storage
+#              `firebase deploy --only firestore:rules,firestore:indexes,storage
 #              --non-interactive`; then the SHA-256 of each released ruleset
 #              (Firestore and every storage bucket, read through the Firebase
 #              Rules API) must equal the build copy, else exit 3.
@@ -821,7 +821,7 @@ deploy_worker() {
 function_names_for() {
   case "$1" in
     archive-gateway)   echo "archiveGateway" ;;
-    user-triggers)     echo "onUserArticleSave retryArchive" ;;
+    user-triggers)     echo "onUserArticleSave retryArchive onSharedArticleReadable onUserArticleLinked" ;;
     backfill-archiver) echo "backfillArchiver backfillStatus articleStatusDerive" ;;
     dashboard-api)     echo "dashboardApi" ;;
     *)                 echo "" ;;
@@ -835,7 +835,7 @@ function_names_for() {
 # deploy harness fails when an exported function outside this table is neither.
 private_functions_for() {
   case "$1" in
-    user-triggers)     echo "onUserArticleSave" ;;
+    user-triggers)     echo "onUserArticleSave onSharedArticleReadable onUserArticleLinked" ;;
     backfill-archiver) echo "backfillArchiver articleStatusDerive" ;;
     *)                 echo "" ;;
   esac
@@ -874,7 +874,7 @@ required_function_secrets_for() {
   local names
   case "$1" in
     archive-gateway)   names="ARCHIVE_GATEWAY_KEY GATEWAY_LOG_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET" ;;
-    user-triggers)     names="PUBLIC_API_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET" ;;
+    user-triggers)     names="PUBLIC_API_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET TYPESAFE_API_KEY" ;;
     backfill-archiver) names="PUBLIC_API_KEY BACKFILL_STATUS_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET" ;;
     dashboard-api)     names="DASHBOARD_API_KEY" ;;
     *)                 names="" ;;
@@ -1031,7 +1031,7 @@ deploy_rules() {
 
   # Build copy: LF line endings, the placeholder replaced by the grace end.
   mkdir -p "$dir"
-  cp "$RULES_DIR/firebase.json" "$RULES_DIR/.firebaserc" "$dir/"
+  cp "$RULES_DIR/firebase.json" "$RULES_DIR/.firebaserc" "$RULES_DIR/firestore.indexes.json" "$dir/"
   if ! node "$RULES_HELPER" stamp --in "$RULES_DIR/firestore.rules" --out "$dir/firestore.rules" --end-ms "$end" 2>"$WORK_DIR/err"; then
     cat "$WORK_DIR/err" >&2
     local reason
@@ -1041,7 +1041,7 @@ deploy_rules() {
   node "$RULES_HELPER" normalize --in "$RULES_DIR/storage.rules" --out "$dir/storage.rules"
 
   rc=0
-  (cd "$dir" && firebase deploy --only firestore:rules,storage --project "$FIREBASE_PROJECT" --non-interactive --config firebase.json) || rc=$?
+  (cd "$dir" && firebase deploy --only firestore:rules,firestore:indexes,storage --project "$FIREBASE_PROJECT" --non-interactive --config firebase.json) || rc=$?
   if [ "$rc" -ne 0 ]; then
     fail_target rules:firestore failed "$rc" "firebase deploy exited $rc"
   fi

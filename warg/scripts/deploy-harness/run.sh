@@ -76,7 +76,7 @@ done
 RULES_SRC="$(cd "$WARG/.." && pwd)/firebase"
 RULES_FIX="$ROOT/firebase"
 mkdir -p "$RULES_FIX"
-for f in firebase.json .firebaserc firestore.rules storage.rules; do
+for f in firebase.json .firebaserc firestore.indexes.json firestore.rules storage.rules; do
   cp "$RULES_SRC/$f" "$RULES_FIX/$f"
 done
 echo "{}" >"$FIX/$DASHBOARD_DIR/package.json"
@@ -187,7 +187,7 @@ scenario_full_success() {
   expect_calls 7 '^gcloud functions describe .* --region us-central1 --project trails-e428e'
   expect_calls 3 '^gcloud run services get-iam-policy .* --region us-central1 --project trails-e428e --format=json$'
   expect_row "function:user-triggers" deployed ".* invoker private"
-  expect_calls 1 '^firebase deploy --only firestore:rules,storage --project trails-e428e --non-interactive --config firebase.json'
+  expect_calls 1 '^firebase deploy --only firestore:rules,firestore:indexes,storage --project trails-e428e --non-interactive --config firebase.json'
   expect_row "rules:firestore" deployed "firestore-[0-9]+ sha256:[0-9a-f]{12} grace 20.*"
   expect_row "rules:storage" deployed "trails-e428e.firebasestorage.app=storage-[0-9]+ htbase-archives-standard=storage-[0-9]+ sha256:[0-9a-f]{12}"
   expect_calls 0 'headers=missing'
@@ -843,7 +843,7 @@ scenario_rules_first_stamp() {
   expect_rc 0
   expect_row "rules:firestore" deployed "firestore-[0-9]+ sha256:[0-9a-f]{12} grace 20.*"
   expect_row "rules:storage" deployed ".*htbase-archives-standard=storage-[0-9]+ sha256:[0-9a-f]{12}"
-  expect_calls 1 '^firebase deploy --only firestore:rules,storage --project trails-e428e --non-interactive --config firebase.json'
+  expect_calls 1 '^firebase deploy --only firestore:rules,firestore:indexes,storage --project trails-e428e --non-interactive --config firebase.json'
   expect_out '^Grace end: .* \(first stamped deploy'
   expect_out '^WARNING: rules: the released Firestore rules held no grace end'
   up="$ROOT/state-rules-first-stamp/uploaded-firestore.rules"
@@ -1286,7 +1286,7 @@ scenario_rules_only() {
   expect_calls 0 '^cf deploy'
   expect_calls 0 '^cf workers secrets list'
   expect_calls 0 '^firebase deploy --only functions:'
-  expect_calls 1 '^firebase deploy --only firestore:rules,storage --project trails-e428e --non-interactive --config firebase.json'
+  expect_calls 1 '^firebase deploy --only firestore:rules,firestore:indexes,storage --project trails-e428e --non-interactive --config firebase.json'
   expect_out '^Exit code: 0$'
   finish
 }

@@ -43,7 +43,8 @@ it; on the first stamped deploy (the released rules hold no stamped grace end)
 it sets the end to 30 days after the deploy and prints a warning saying so. It
 writes a build copy of this folder with LF line endings and the placeholder
 replaced by the grace end, deploys it with
-`firebase deploy --only firestore:rules,storage --non-interactive`, and then
+`firebase deploy --only firestore:rules,firestore:indexes,storage --non-interactive`
+(the indexes of `firestore.indexes.json` go with the rules), and then
 reads each released ruleset (Firestore and every storage bucket) through the
 Firebase Rules API and compares its SHA-256 with the build copy. A mismatch,
 including a deploy that exits 0 and changes nothing, stops the run with exit 3.
