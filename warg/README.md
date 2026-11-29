@@ -596,9 +596,13 @@ article by its normalized URL and, in each group:
 - writes `normalizedUrl` on every shared article, single ones included.
 
 Prerequisites: an Application Default Credentials sign-in with access to the
-project (`gcloud auth application-default login`), then a build:
+project (`gcloud auth application-default login`), `BACKFILL_PROJECT_ID` set to
+the Firebase project to target (the scripts refuse to start without it; see
+`cloud-functions/backfill-scripts/src/firebase.ts`), then a build. The
+production warning names that project.
 
 ```sh
+export BACKFILL_PROJECT_ID=trails-e428e
 pnpm --filter @warg/backfill-scripts build
 cd cloud-functions/backfill-scripts
 ```
@@ -664,9 +668,13 @@ two unmerged shared articles and that every stub points at a live one; when a
 check fails, `--apply` refuses (exit code 2) and the dry run lists the failures.
 
 Prerequisites: an Application Default Credentials sign-in with access to the
-project (`gcloud auth application-default login`), then a build:
+project (`gcloud auth application-default login`), `BACKFILL_PROJECT_ID` set to
+the Firebase project to target (the scripts refuse to start without it; see
+`cloud-functions/backfill-scripts/src/firebase.ts`), then a build. The
+production warning names that project.
 
 ```sh
+export BACKFILL_PROJECT_ID=trails-e428e
 pnpm --filter @warg/backfill-scripts build
 cd cloud-functions/backfill-scripts
 ```
