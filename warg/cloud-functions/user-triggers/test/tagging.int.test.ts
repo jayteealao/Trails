@@ -157,8 +157,11 @@ describe('tagging run on the emulator', () => {
     );
 
     expect(jev.requests).toHaveLength(1);
-    const asked = Object.values(jev.requests[0]?.questions ?? {}).map((q) => q.instructions);
+    const questions = Object.entries(jev.requests[0]?.questions ?? {});
+    const asked = questions.filter(([key]) => key.startsWith('tag_')).map(([, q]) => q.instructions);
     expect(asked.sort()).toEqual(['Does the tag "databases" fit `article`?', 'Does the tag "gardening" fit `article`?']);
+    expect(questions.map(([key]) => key)).toContain('any_fit');
+    expect(jev.requests[0]?.state['tags']).toEqual(['databases', 'gardening']);
     expect(Object.keys(await tagDocs(U2, ITEM2)).sort()).toEqual([`${ITEM2}_databases`, `${ITEM2}_gardening`]);
     expect(await tagDocs(U1, ITEM1)).toEqual({});
     expect(await status(U1, ITEM1)).toBeUndefined();
