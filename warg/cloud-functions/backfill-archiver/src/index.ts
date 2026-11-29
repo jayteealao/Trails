@@ -11,6 +11,7 @@ import {
   PUBLIC_API_KEY,
   gatewayBeginConfig,
   getBackfillUserId,
+  getGatewayUrl,
   statusKeyMatches,
   statusSecrets,
 } from './secrets.js';
@@ -22,9 +23,6 @@ if (getApps().length === 0) {
   initializeApp();
 }
 
-const GATEWAY_URL = defineString('GATEWAY_URL', {
-  default: 'https://gateway.jayteealao.workers.dev',
-});
 // Workstream C1 (archive-completion-rootcause.md): smaller batches + longer
 // stagger reduce BrowserQuotaDO contention so render/singlefile starts don't
 // queue past the stuck timeout. 12 items × 4s stagger ≈ 48s, well under the
@@ -54,7 +52,7 @@ export const backfillArchiver = onSchedule(
       scanPageSize: Math.max(BATCH_SIZE.value(), SCAN_PAGE_SIZE.value()),
       passLabel: BACKFILL_PASS_LABEL.value(),
       beginArchive: (payload) =>
-        callGatewayBegin(gatewayBeginConfig(GATEWAY_URL.value()), { ...payload }),
+        callGatewayBegin(gatewayBeginConfig(getGatewayUrl()), { ...payload }),
     });
   }
 );
