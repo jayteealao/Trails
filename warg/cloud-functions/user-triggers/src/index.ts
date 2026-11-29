@@ -2,21 +2,15 @@ import { initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
-import { defineString } from 'firebase-functions/params';
 import { callGatewayBegin } from './gateway-client.js';
 import { handleUserArticleCreated } from './handler.js';
 import { handleArchiveRetry } from './retry.js';
-import { PUBLIC_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, gatewayBeginConfig } from './secrets.js';
+import { PUBLIC_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, gatewayBeginConfig, getGatewayUrl } from './secrets.js';
 
 // Initialize Firebase Admin
 if (getApps().length === 0) {
   initializeApp();
 }
-
-// Environment params
-const GATEWAY_URL = defineString('GATEWAY_URL', {
-  default: 'https://gateway.jayteealao.workers.dev',
-});
 
 /**
  * Firestore trigger: when a user saves an article
@@ -42,7 +36,7 @@ export const onUserArticleSave = onDocumentCreated(
     const { userId, itemId } = event.params;
     await handleUserArticleCreated(
       { db: getFirestore(), userId, itemId, data: snap.data(), eventTimeMs: Date.parse(event.time) },
-      { beginArchive: (payload) => callGatewayBegin(gatewayBeginConfig(GATEWAY_URL.value()), payload) }
+      { beginArchive: (payload) => callGatewayBegin(gatewayBeginConfig(getGatewayUrl()), payload) }
     );
     return null;
   }
@@ -72,7 +66,7 @@ export const retryArchive = onCall(
     const data: unknown = request.data;
     const itemId = typeof data === 'object' && data !== null && 'itemId' in data ? data.itemId : undefined;
     // Read before the claim, so a missing key fails with nothing claimed.
-    const config = gatewayBeginConfig(GATEWAY_URL.value());
+    const config = gatewayBeginConfig(getGatewayUrl());
     return handleArchiveRetry(
       { db: getFirestore(), userId: request.auth.uid, itemId },
       { beginArchive: (payload) => callGatewayBegin(config, payload, 1) }

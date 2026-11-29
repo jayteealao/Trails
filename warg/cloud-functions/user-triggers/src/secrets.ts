@@ -1,13 +1,17 @@
-import { defineSecret } from 'firebase-functions/params';
+import { defineSecret, defineString } from 'firebase-functions/params';
 
 /**
- * Every key this function holds is a Secret Manager secret. Read a value only
- * inside a trigger run (through `.value()` or the helpers below), never at
- * module load: the platform binds secrets to the environment at run time.
+ * Every key this function holds is a Secret Manager secret, and the gateway URL
+ * is deploy configuration with no committed default. Read a value only inside a
+ * trigger run (through `.value()` or the helpers below), never at module load:
+ * the platform binds secrets to the environment at run time.
  */
 export const PUBLIC_API_KEY = defineSecret('PUBLIC_API_KEY');
 export const CF_ACCESS_CLIENT_ID = defineSecret('CF_ACCESS_CLIENT_ID');
 export const CF_ACCESS_CLIENT_SECRET = defineSecret('CF_ACCESS_CLIENT_SECRET');
+export const GATEWAY_URL = defineString('GATEWAY_URL', {
+  description: 'Base URL of the gateway worker that archives saved articles. Required; there is no default.',
+});
 
 /** Returns the secret's value, or throws an error that names the secret when it is empty. */
 export function requireSecret(param: { name: string; value(): string }): string {
@@ -16,6 +20,15 @@ export function requireSecret(param: { name: string; value(): string }): string 
     throw new Error(`${param.name} is not configured; create it as a Secret Manager secret`);
   }
   return value;
+}
+
+/** The gateway URL, or an error that names GATEWAY_URL when it is not configured. */
+export function getGatewayUrl(): string {
+  const url = GATEWAY_URL.value();
+  if (!url) {
+    throw new Error("GATEWAY_URL is not configured; set it in the function's deploy configuration");
+  }
+  return url;
 }
 
 /** The gateway /begin client configuration, read at call time. Throws before any network call when the public key is empty. */
