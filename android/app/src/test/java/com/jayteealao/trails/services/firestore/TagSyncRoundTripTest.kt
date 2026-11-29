@@ -222,4 +222,20 @@ class TagSyncRoundTripTest {
         assertNull(dao.getTagRow("a1", "ferns"))
         assertNull(dao.getCursor(FirestoreSyncManager.CURSOR_TAGS))
     }
+
+    @Test
+    fun failedVocabularyRead_stillStoresTheTags_andKeepsOnlyTheVocabularyCursor() = runTest {
+        // Rules from before the vocabulary existed deny its read; the tags must still arrive.
+        seedBackedUpArticleWithBackendTags()
+        fake.failingReads += "users/u1/tagVocabulary"
+
+        val pull = manager.pullTagChanges()
+
+        assertTrue(pull.completed)
+        assertEquals(2, pull.pulled)
+        assertEquals(TagRow.APPLIED, dao.getTagRow("a1", "garden")?.state)
+        assertEquals(TagRow.SUGGESTED, dao.getTagRow("a1", "ferns")?.state)
+        assertEquals(now - 1_000, dao.getCursor(FirestoreSyncManager.CURSOR_TAGS))
+        assertNull(dao.getCursor(FirestoreSyncManager.CURSOR_VOCABULARY))
+    }
 }

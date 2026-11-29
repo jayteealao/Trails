@@ -1002,8 +1002,9 @@ class FirestoreSyncManager @Inject constructor(
      * vocabulary cursor. Each remote row goes through [mergeRemoteTag] or
      * [mergeRemoteVocabulary]; the rows taken are stored as not pending a push and the
      * article is not touched, so a pull never causes a push. Each cursor moves to the newest
-     * remote `updatedAt` read, never backwards, after the rows are stored. A failed read stores
-     * nothing and keeps both cursors.
+     * remote `updatedAt` read, never backwards, after the rows are stored. A failed tag read
+     * stores nothing and keeps both cursors; a failed vocabulary read only skips the vocabulary
+     * and keeps its cursor, so the tags still arrive.
      */
     suspend fun pullTagChanges(): TagPullResult = syncGate.withLock { pullTagChangesLocked() }
 
@@ -1022,12 +1023,17 @@ class FirestoreSyncManager @Inject constructor(
             val remoteTags = firestoreBackupService.pullChangedTags(
                 articleIds, (tagCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L)
             )
-            val remoteVocabulary = remoteTags?.let {
-                firestoreBackupService.pullChangedVocabulary((vocabularyCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L))
-            }
-            if (remoteTags == null || remoteVocabulary == null) {
+            if (remoteTags == null) {
                 Timber.w("tag_pull failed: a read failed; nothing stored, cursor_ms=%d", tagCursor)
                 return TagPullResult(cursorMs = tagCursor)
+            }
+            // The vocabulary is read on its own: when its read fails (for example while the
+            // server still runs rules from before the vocabulary existed), the tags are still
+            // stored and only the vocabulary cursor stays where it was.
+            val remoteVocabulary = firestoreBackupService.pullChangedVocabulary(
+                (vocabularyCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L)
+            ) ?: emptyList<TagVocabularyEntry>().also {
+                Timber.w("tag_pull: the vocabulary read failed; tags are stored, vocabulary_cursor_ms=%d", vocabularyCursor)
             }
             checkStillOwnedBy(user.uid)
 
