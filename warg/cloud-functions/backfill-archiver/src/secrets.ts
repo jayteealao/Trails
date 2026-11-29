@@ -3,7 +3,7 @@ import { hasValidInternalApiKey } from './auth.js';
 
 /**
  * Every key this module holds is a Secret Manager secret, and the backfill
- * user is deploy configuration with no committed default. Read each value only
+ * user and the gateway URL are deploy configuration with no committed default. Read each value only
  * inside a run or a request, never at module load: the platform binds secrets
  * to the environment at run time.
  */
@@ -14,6 +14,9 @@ export const CF_ACCESS_CLIENT_ID = defineSecret('CF_ACCESS_CLIENT_ID');
 export const CF_ACCESS_CLIENT_SECRET = defineSecret('CF_ACCESS_CLIENT_SECRET');
 export const BACKFILL_USER_ID = defineString('BACKFILL_USER_ID', {
   description: 'Firebase uid whose saved articles the backfill archives. Required; there is no default.',
+});
+export const GATEWAY_URL = defineString('GATEWAY_URL', {
+  description: 'Base URL of the gateway worker that archives the backfilled articles. Required; there is no default.',
 });
 
 /** Returns the secret's value, or throws an error that names the secret when it is empty. */
@@ -32,6 +35,15 @@ export function getBackfillUserId(): string {
     throw new Error("BACKFILL_USER_ID is not configured; set it in the function's deploy configuration");
   }
   return userId;
+}
+
+/** The gateway URL, or an error that names GATEWAY_URL when it is not configured. */
+export function getGatewayUrl(): string {
+  const url = GATEWAY_URL.value();
+  if (!url) {
+    throw new Error("GATEWAY_URL is not configured; set it in the function's deploy configuration");
+  }
+  return url;
 }
 
 /**
