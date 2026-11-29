@@ -280,6 +280,31 @@ val MIGRATION_10_11 = object : Migration(10, 11) {
     }
 }
 
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        // Gives each tag row a state, an origin, a score and a change time, and replaces the
+        // unused sortId/type columns. The table is altered in place, so no row is copied or
+        // lost: every existing tag becomes applied/manual, with no score, not pending a push.
+        // The DEFAULT clauses and the CREATE TABLEs are the ones Room exports for version 12.
+        connection.execSQL("ALTER TABLE `article_tags` ADD COLUMN `state` TEXT NOT NULL DEFAULT 'applied'")
+        connection.execSQL("ALTER TABLE `article_tags` ADD COLUMN `origin` TEXT NOT NULL DEFAULT 'manual'")
+        connection.execSQL("ALTER TABLE `article_tags` ADD COLUMN `probability` REAL DEFAULT NULL")
+        connection.execSQL("ALTER TABLE `article_tags` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0")
+        connection.execSQL("ALTER TABLE `article_tags` ADD COLUMN `pendingPush` INTEGER NOT NULL DEFAULT 0")
+        connection.execSQL("ALTER TABLE `article_tags` DROP COLUMN `sortId`")
+        connection.execSQL("ALTER TABLE `article_tags` DROP COLUMN `type`")
+        connection.execSQL("CREATE TABLE IF NOT EXISTS `tag_vocabulary` (`name` TEXT NOT NULL, `state` TEXT NOT NULL, `origin` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `pendingPush` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`name`))")
+        connection.execSQL("CREATE TABLE IF NOT EXISTS `sync_cursor` (`name` TEXT NOT NULL, `value` INTEGER NOT NULL, PRIMARY KEY(`name`))")
+        // The reader's tags on live articles become the approved vocabulary. They are not
+        // marked for a push: the phone only keeps its own copy of what it already has.
+        connection.execSQL(
+            "INSERT OR IGNORE INTO `tag_vocabulary` (`name`, `state`, `origin`, `createdAt`, `updatedAt`, `pendingPush`) " +
+                "SELECT DISTINCT t.`tag`, 'approved', 'manual', 0, 0, 0 FROM `article_tags` t " +
+                "JOIN `article` a ON a.`itemId` = t.`itemId` WHERE a.`deleted_at` IS NULL"
+        )
+    }
+}
+
 /** Every hand-written migration, in order. Production and the tests register this one list. */
 val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_1_2,
@@ -292,6 +317,7 @@ val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_8_9,
     MIGRATION_9_10,
     MIGRATION_10_11,
+    MIGRATION_11_12,
 )
 
 /**
