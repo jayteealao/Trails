@@ -70,6 +70,8 @@ export function logTaggingRun(fields: {
   reason?: string;
   attempt: number;
   vocabSize: number;
+  /** Vocabulary entries left out: an unusable name or state, or beyond the cap of one run. */
+  vocabDropped: number;
   pendingCount: number;
   appliedCount: number;
   suggestedCount: number;
@@ -85,6 +87,7 @@ export function logTaggingRun(fields: {
     reason: fields.reason ?? null,
     attempt: fields.attempt,
     vocab_size: fields.vocabSize,
+    vocab_dropped: fields.vocabDropped,
     pending_count: fields.pendingCount,
     applied_count: fields.appliedCount,
     suggested_count: fields.suggestedCount,
