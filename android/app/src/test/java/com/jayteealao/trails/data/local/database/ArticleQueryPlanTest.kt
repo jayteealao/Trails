@@ -98,7 +98,7 @@ class ArticleQueryPlanTest {
             dao.upsertSyncState(SyncState("a$n", backedUpAt = n * 10L, syncFailures = if (n % 11 == 0) MAX_SYNC_FAILURES else 0))
         }
         dao.insertArticleTags(
-            (1..300).map { n -> ArticleTags(itemId = "a${n % 200 + 1}", tag = "tag${n % 15}", sortId = null, type = null) }
+            (1..300).map { n -> ArticleTags(itemId = "a${n % 200 + 1}", tag = "tag${n % 15}") }
         )
     }
 

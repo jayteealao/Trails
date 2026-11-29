@@ -82,7 +82,7 @@ class Migration7To8JvmTest {
                     ) { it.texts() },
                 )
                 // The production configuration runs every later step too, so the file ends at the current version.
-                assertEquals(listOf("11"), connection.usePrepared("PRAGMA user_version") { it.texts() })
+                assertEquals(listOf("12"), connection.usePrepared("PRAGMA user_version") { it.texts() })
             }
         } finally {
             db.close()
@@ -150,7 +150,9 @@ class Migration7To8JvmTest {
             val entity = entities.getJSONObject(i)
             if (entity.getString("tableName") != table) continue
             val fields = entity.getJSONArray("fields")
+            // Version 12 dropped the unused sortId and type tag columns, so only the kept columns compare.
             return (0 until fields.length()).map { fields.getJSONObject(it).getString("columnName") }
+                .filterNot { table == "article_tags" && it in TAG_COLUMNS_DROPPED_AT_12 }
         }
         error("table $table is not in the version 7 schema")
     }

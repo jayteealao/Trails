@@ -62,7 +62,7 @@ class DeletedFiltersQueryTest {
         deletedAt = deletedAt,
     )
 
-    private fun tag(itemId: String, tag: String) = ArticleTags(itemId = itemId, tag = tag, sortId = null, type = null)
+    private fun tag(itemId: String, tag: String) = ArticleTags(itemId = itemId, tag = tag)
 
     private suspend fun seedRiverArticles() {
         dao.upsertArticles(

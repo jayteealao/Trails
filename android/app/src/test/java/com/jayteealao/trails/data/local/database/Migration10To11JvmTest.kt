@@ -84,7 +84,7 @@ class Migration10To11JvmTest {
             assertEquals(5, db.articleDao().countAllArticles())
 
             db.useReaderConnection { connection ->
-                assertEquals(listOf("11"), connection.usePrepared("PRAGMA user_version") { it.texts() })
+                assertEquals(listOf("12"), connection.usePrepared("PRAGMA user_version") { it.texts() })
                 // Every other article column, and every other table, reads back unchanged.
                 assertEquals(
                     "rows of article",
@@ -233,7 +233,9 @@ class Migration10To11JvmTest {
             val entity = entities.getJSONObject(i)
             if (entity.getString("tableName") != table) continue
             val fields = entity.getJSONArray("fields")
+            // Version 12 dropped the unused sortId and type tag columns, so only the kept columns compare.
             return (0 until fields.length()).map { fields.getJSONObject(it).getString("columnName") }
+                .filterNot { table == "article_tags" && it in TAG_COLUMNS_DROPPED_AT_12 }
         }
         error("table $table is not in the schema")
     }

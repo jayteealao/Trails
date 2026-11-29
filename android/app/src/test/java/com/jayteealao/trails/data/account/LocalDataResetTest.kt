@@ -140,7 +140,7 @@ class LocalDataResetTest {
             )
         )
         db.useWriterConnection { connection ->
-            connection.executeSQL("INSERT INTO article_tags (itemId, tag, sortId, type) VALUES ('a1', 'water', 1, 'user')")
+            connection.executeSQL("INSERT INTO article_tags (itemId, tag) VALUES ('a1', 'water')")
             connection.executeSQL(
                 "INSERT INTO article_images (imageId, itemId, src, width, height, credit, caption) " +
                     "VALUES ('i1', 'a1', 'https://example.com/i.png', 1, 1, '', '')"

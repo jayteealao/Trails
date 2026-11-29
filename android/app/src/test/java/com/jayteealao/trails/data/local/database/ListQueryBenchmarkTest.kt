@@ -70,8 +70,8 @@ class ListQueryBenchmarkTest {
         }
         val tags = (1..ROWS).flatMap { n ->
             listOf(
-                ArticleTags(itemId = "a$n", tag = "topic${n % 50}", sortId = null, type = null),
-                ArticleTags(itemId = "a$n", tag = "source${n % 7}", sortId = null, type = null),
+                ArticleTags(itemId = "a$n", tag = "topic${n % 50}"),
+                ArticleTags(itemId = "a$n", tag = "source${n % 7}"),
             )
         }
         dao.upsertArticles(articles)

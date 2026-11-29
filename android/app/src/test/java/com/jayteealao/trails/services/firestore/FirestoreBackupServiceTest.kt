@@ -210,7 +210,7 @@ class FirestoreBackupServiceTest {
         val tagCount = 250
         val tagsByArticleId = (1..3).associate { i ->
             "a$i" to (1..tagCount).map { t ->
-                ArticleTags(itemId = "a$i", tag = "tag$t", sortId = null, type = null)
+                ArticleTags(itemId = "a$i", tag = "tag$t")
             }
         }
         val articles = (1..3).map { Article(itemId = "a$it") }
@@ -390,7 +390,7 @@ class FirestoreBackupServiceTest {
         every { tagsCollection.document("a1_kotlin") } returns tagDoc
 
         val article = Article(itemId = "a1")
-        val tag = ArticleTags(itemId = "a1", tag = "kotlin", sortId = null, type = null)
+        val tag = ArticleTags(itemId = "a1", tag = "kotlin")
 
         val result = service.backupArticlesPaginated(
             articles = listOf(article),
@@ -701,8 +701,9 @@ class FirestoreBackupServiceTest {
                 every { it.data } returns mapOf(
                     "itemId" to tag.itemId,
                     "tag" to tag.tag,
-                    "sortId" to tag.sortId?.toLong(),
-                    "type" to tag.type,
+                    "state" to tag.state,
+                    "origin" to tag.origin,
+                    "updatedAt" to tag.updatedAt,
                 )
             }
         }
@@ -749,7 +750,7 @@ class FirestoreBackupServiceTest {
      */
     @Test
     fun `batchRestoreArticleTags single article issues one read and returns its tags`() = runTest {
-        val tag = ArticleTags(itemId = "a1", tag = "kotlin", sortId = null, type = null)
+        val tag = ArticleTags(itemId = "a1", tag = "kotlin")
         val tagsCollections = stubTagsCollection(listOf("a1"), mapOf("a1" to listOf(tag)))
 
         val result = service.batchRestoreArticleTags(listOf("a1"))

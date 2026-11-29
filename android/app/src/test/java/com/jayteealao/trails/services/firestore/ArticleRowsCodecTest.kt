@@ -153,8 +153,8 @@ class ArticleRowsCodecTest {
         // The backup writes ArticleTags through the object mapper: one field per property.
         val stored = mapOf<String, Any?>("itemId" to "other", "tag" to "garden", "sortId" to 2L, "type" to "user")
 
-        assertEquals(ArticleTags("a1", "garden", 2, "user"), tagFromFirestore(stored, "a1"))
-        assertEquals(ArticleTags("a1", "garden", null, null), tagFromFirestore(mapOf("tag" to "garden"), "a1"))
+        assertEquals(ArticleTags("a1", "garden"), tagFromFirestore(stored, "a1"))
+        assertEquals(ArticleTags("a1", "garden"), tagFromFirestore(mapOf("tag" to "garden"), "a1"))
         assertNull(tagFromFirestore(mapOf("tag" to " "), "a1"))
         assertNull(tagFromFirestore(emptyMap(), "a1"))
     }

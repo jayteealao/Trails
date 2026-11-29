@@ -61,7 +61,7 @@ class FirestoreBackupServiceRowsTest {
 
     @Test
     fun articleWithoutRows_writesNoImageOrAuthorEntry() = runTest {
-        val tag = ArticleTags(itemId = "a1", tag = "t", sortId = null, type = null)
+        val tag = ArticleTags(itemId = "a1", tag = "t")
 
         val result = service.backupArticlesPaginated(listOf(article("a1")), mapOf("a1" to listOf(tag)))
 

@@ -133,9 +133,9 @@ class FirestoreSyncManagerTest {
             listOf(Article(itemId = "a1"), Article(itemId = "a2"))
         // CR-1 fix: bulk getTagsForArticles replaces per-article getArticleTags in syncLocalChanges.
         coEvery { articleDao.getTagsForArticles(listOf("a1", "a2")) } returns listOf(
-            ArticleTags(itemId = "a1", tag = "t1", sortId = null, type = null),
-            ArticleTags(itemId = "a1", tag = "t2", sortId = null, type = null),
-            ArticleTags(itemId = "a2", tag = "t3", sortId = null, type = null),
+            ArticleTags(itemId = "a1", tag = "t1"),
+            ArticleTags(itemId = "a1", tag = "t2"),
+            ArticleTags(itemId = "a2", tag = "t3"),
         )
         // Capture the call to verify tagsByArticleId is populated.
         coEvery { firestoreBackupService.backupArticlesPaginated(any(), any(), any()) } returns Result.success(2)
@@ -174,9 +174,9 @@ class FirestoreSyncManagerTest {
         coEvery { articleDao.getArticlesModifiedSinceKeyset(-1L, any(), any(), any(), 50) } returns
             listOf(Article(itemId = "a1"), Article(itemId = "a2"))
         coEvery { articleDao.getTagsForArticles(listOf("a1", "a2")) } returns listOf(
-            ArticleTags(itemId = "a1", tag = "t1", sortId = null, type = null),
-            ArticleTags(itemId = "a1", tag = "t2", sortId = null, type = null),
-            ArticleTags(itemId = "a2", tag = "t3", sortId = null, type = null),
+            ArticleTags(itemId = "a1", tag = "t1"),
+            ArticleTags(itemId = "a1", tag = "t2"),
+            ArticleTags(itemId = "a2", tag = "t3"),
         )
         val tagsSlot = slot<Map<String, List<ArticleTags>>>()
         coEvery {
@@ -272,7 +272,7 @@ class FirestoreSyncManagerTest {
 
         // batchRestoreArticleTags returns pre-fetched tags for the article.
         coEvery { firestoreBackupService.batchRestoreArticleTags(listOf("r1")) } returns
-            mapOf("r1" to listOf(ArticleTags(itemId = "r1", tag = "kotlin", sortId = null, type = null)))
+            mapOf("r1" to listOf(ArticleTags(itemId = "r1", tag = "kotlin")))
 
         // Use performFullSync → restore scenario to invoke applyRemoteArticles.
         // CR-2 fix: performFullSync now uses getUserMetaSnapshot() instead of isFirstSync().
@@ -558,7 +558,7 @@ class FirestoreSyncManagerTest {
     fun `backupArticleNow sends tags and rows and stamps the version it sent`() = runTest {
         every { auth.currentUser } returns signedInUser("u1")
         val article = Article(itemId = "n1", timeUpdated = 700)
-        val tag = ArticleTags(itemId = "n1", tag = "read-later", sortId = null, type = null)
+        val tag = ArticleTags(itemId = "n1", tag = "read-later")
         val image = ArticleImages("lead", "n1", "https://example.com/n1.jpg", 10, 20, "", "")
         val author = ArticleAuthors("n1:byline", "n1", "Ada", "", null, null, null, null)
         coEvery { articleDao.getArticleById("n1") } returns article
