@@ -1,7 +1,7 @@
 /**
  * Cross-stack schema drift check.
  *
- * Verifies five contracts:
+ * Verifies six contracts:
  *  1. The canonical metadata field names of `shared-types/WargMetadata.md`
  *     ("## Firestore field names (snake_case)") appear, as property keys
  *     (`name:` or `name?:`), in each metadata producer, checked and named on
@@ -41,6 +41,16 @@
  *     Every `'kind': 'key'` pair of the gateway's `KIND_TO_ARCHIVE_KEY` must be
  *     a row. An absent or empty section fails the check. The persist order the
  *     section states is proved by the workflow tests, not here.
+ *  6. The tag contract in `shared-types/TagSchema.md` (the tag docs, the tag
+ *     vocabulary and the tagging status): every field of its three field
+ *     tables is a property key in the Warg contract module
+ *     (warg/packages/shared/src/tag-contract.ts) and a whole string literal in
+ *     the app wire names (TagWire.kt); every value of "## Values" and every
+ *     name of "## Paths" is a whole string literal in both. The rules
+ *     (firebase/firestore.rules) name every tag doc, legacy and vocabulary
+ *     field, every tag and vocabulary state and `manual` as string literals,
+ *     and the tags, tagVocabulary and tagging collections as whole tokens. An
+ *     absent or empty section fails the check and names it.
  *
  * Every match is of a whole name: a field never counts as present inside a
  * longer word (`title` in `subtitle`). It is still a text check, not a parser:
@@ -471,6 +481,122 @@ function checkArchiveKinds(doc: string): boolean {
   return drift;
 }
 
+// Tag contract: the tag docs, the tag vocabulary and the tagging status — see
+// TagSchema.md. Its readers: the Warg contract module, the app's wire names and
+// the rules.
+const TAG_DOC = 'shared-types/TagSchema.md';
+const TAG_TS = 'warg/packages/shared/src/tag-contract.ts';
+const TAG_KOTLIN = 'android/app/src/main/java/com/jayteealao/trails/services/firestore/TagWire.kt';
+const RULES = 'firebase/firestore.rules';
+const TAG_FIELD_HEADINGS = ['Tag doc fields', 'Tag vocabulary fields', 'Tagging status fields'] as const;
+const TAG_LEGACY_HEADING = 'Legacy tag doc fields';
+const TAG_PATHS_HEADING = 'Paths';
+const TAG_VALUES_HEADING = 'Values';
+// The groups of "## Values" (its Of column); each must have at least one value.
+const TAG_VALUE_GROUPS = ['tag state', 'vocabulary state', 'origin', 'tagging status'] as const;
+// The collections the rules must match as path segments.
+const TAG_RULES_COLLECTIONS = ['tags', 'tagVocabulary', 'tagging'] as const;
+
+// First-column names of one section of the tag doc, or undefined (after a
+// message naming the section) when the section is absent or has no rows.
+function tagSectionNames(md: string, heading: string): string[] | undefined {
+  const names: string[] = [];
+  for (const line of sectionLines(md, heading)) {
+    const match = line.match(/^\|\s*`([a-zA-Z_][a-zA-Z0-9_]*)`\s*\|/);
+    if (match) names.push(match[1]);
+  }
+  if (names.length === 0) {
+    console.error(`[drift] no names parsed from ${TAG_DOC} "## ${heading}" — section missing or table format changed?`);
+    return undefined;
+  }
+  return names;
+}
+
+// Rows of "## Values": | `value` | of | meaning |.
+function tagValues(md: string): { value: string; of: string }[] {
+  const rows: { value: string; of: string }[] = [];
+  for (const line of sectionLines(md, TAG_VALUES_HEADING)) {
+    const match = line.match(/^\|\s*`([a-zA-Z_][a-zA-Z0-9_]*)`\s*\|\s*([^|]*?)\s*\|/);
+    if (match) rows.push({ value: match[1], of: match[2] });
+  }
+  return rows;
+}
+
+function reportTagMissing(path: string, role: string, kind: string, missing: readonly string[]): boolean {
+  if (missing.length === 0) return false;
+  console.error(`[drift] ${path} (${role}) is missing tag contract ${kind}(s): ${missing.join(', ')}`);
+  return true;
+}
+
+// Returns true if a reader of the tag contract lacks one of its names, or if
+// the doc's tables cannot be read.
+function checkTagContract(): boolean {
+  const doc = readFile(TAG_DOC);
+  let drift = false;
+
+  const [tagFields, vocabularyFields, statusFields] = TAG_FIELD_HEADINGS.map((heading) => tagSectionNames(doc, heading));
+  const legacy = tagSectionNames(doc, TAG_LEGACY_HEADING);
+  const paths = tagSectionNames(doc, TAG_PATHS_HEADING);
+  const values = tagValues(doc);
+  if (values.length === 0) {
+    console.error(`[drift] no values parsed from ${TAG_DOC} "## ${TAG_VALUES_HEADING}" — section missing or table format changed?`);
+    drift = true;
+  }
+  for (const group of TAG_VALUE_GROUPS) {
+    if (values.length > 0 && !values.some((row) => row.of === group)) {
+      console.error(`[drift] ${TAG_DOC} "## ${TAG_VALUES_HEADING}" has no value of "${group}".`);
+      drift = true;
+    }
+  }
+  for (const row of values) {
+    if (!(TAG_VALUE_GROUPS as readonly string[]).includes(row.of)) {
+      console.error(`[drift] ${TAG_DOC} "## ${TAG_VALUES_HEADING}" row \`${row.value}\` is of unknown "${row.of}".`);
+      drift = true;
+    }
+  }
+  if (
+    tagFields === undefined ||
+    vocabularyFields === undefined ||
+    statusFields === undefined ||
+    legacy === undefined ||
+    paths === undefined
+  ) {
+    return true;
+  }
+
+  const fields = [...new Set([...tagFields, ...vocabularyFields, ...statusFields])];
+  const allValues = [...new Set(values.map((row) => row.value))];
+  console.log(`[drift] tag contract fields: ${fields.join(', ')}`);
+
+  const ts = readFile(TAG_TS);
+  const tsRole = 'Warg tag contract module';
+  drift = reportTagMissing(TAG_TS, tsRole, 'field', findMissing(ts, fields, hasPropertyKey)) || drift;
+  drift = reportTagMissing(TAG_TS, tsRole, 'value', findMissing(ts, allValues, hasStringLiteral)) || drift;
+  drift = reportTagMissing(TAG_TS, tsRole, 'path name', findMissing(ts, paths, hasStringLiteral)) || drift;
+
+  const kotlin = readFile(TAG_KOTLIN);
+  const kotlinRole = 'app tag wire names';
+  drift = reportTagMissing(TAG_KOTLIN, kotlinRole, 'field', findMissing(kotlin, fields, hasStringLiteral)) || drift;
+  drift = reportTagMissing(TAG_KOTLIN, kotlinRole, 'value', findMissing(kotlin, allValues, hasStringLiteral)) || drift;
+  drift = reportTagMissing(TAG_KOTLIN, kotlinRole, 'path name', findMissing(kotlin, paths, hasStringLiteral)) || drift;
+
+  // The rules allowlist the tag doc and vocabulary fields and check the states;
+  // the tagging status is server-only, so its fields are not named there.
+  const rules = readFile(RULES);
+  const rulesRole = 'Firestore rules';
+  const rulesFields = [...new Set([...tagFields, ...legacy, ...vocabularyFields])];
+  const rulesValues = [
+    ...values.filter((row) => row.of === 'tag state' || row.of === 'vocabulary state').map((row) => row.value),
+    'manual',
+  ];
+  drift = reportTagMissing(RULES, rulesRole, 'field', findMissing(rules, rulesFields, hasStringLiteral)) || drift;
+  drift = reportTagMissing(RULES, rulesRole, 'value', findMissing(rules, rulesValues, hasStringLiteral)) || drift;
+  drift =
+    reportTagMissing(RULES, rulesRole, 'collection', findMissing(rules, TAG_RULES_COLLECTIONS, hasToken)) || drift;
+
+  return drift;
+}
+
 // Returns true if a metadata file lacks a canonical field that no accepted
 // difference covers, or if an accepted difference is malformed or stale.
 function checkMetadataContract(canonical: readonly string[], doc: string): boolean {
@@ -549,12 +675,17 @@ function main(): void {
     drift = true;
   }
 
+  // The tag contract: the tag docs, vocabulary and tagging status.
+  if (checkTagContract()) {
+    drift = true;
+  }
+
   if (drift) {
     console.error('[drift] FAIL — update shared-types/*.md or the affected source.');
     process.exit(1);
   }
 
-  console.log('[drift] OK — metadata, marker, server-owned link, user-article and archive-kind contracts intact.');
+  console.log('[drift] OK — metadata, marker, server-owned link, user-article, archive-kind and tag contracts intact.');
 }
 
 main();
