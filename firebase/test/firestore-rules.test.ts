@@ -360,6 +360,225 @@ describe('user articles: canonicalId is server-owned (users/{uid}/articles/{id})
   });
 });
 
+// Server writes of tag data (the rules bypass stands in for the Admin SDK).
+const seedDoc = (env: RulesTestEnvironment, path: string, data: DocumentData) =>
+  env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), path), data);
+  });
+
+describe('article tags (users/{uid}/articles/{id}/tags/{itemId}_{tag})', () => {
+  const path = `users/${OWNER}/articles/item1/tags/item1_zig`;
+  const NOW = 1_764_412_476_000;
+  // The shape today's app writes through the object mapper of its tag entity.
+  const appTag = { itemId: 'item1', tag: 'zig', sortId: null, type: null };
+  const seedAuto = () =>
+    seedDoc(committed, path, { itemId: 'item1', tag: 'zig', state: 'applied', origin: 'auto', probability: 0.82, updatedAt: NOW });
+  const seedSuggested = () =>
+    seedDoc(committed, path, {
+      itemId: 'item1',
+      tag: 'zig',
+      state: 'suggested',
+      origin: 'gemini',
+      probability: 0.93,
+      updatedAt: NOW,
+    });
+
+  // ── owner writes that are allowed ────────────────────────────────────────
+
+  it('owner creating a suggested manual tag is allowed', async () => {
+    await assertSucceeds(
+      setDoc(doc(ownerDb(), path), { itemId: 'item1', tag: 'zig', state: 'suggested', origin: 'manual', updatedAt: NOW }),
+    );
+  });
+
+  it("today's app tag shape is allowed as a create and as a merge set", async () => {
+    await assertSucceeds(setDoc(doc(ownerDb(), path), appTag));
+    await assertSucceeds(setDoc(doc(ownerDb(), path), appTag, { merge: true }));
+  });
+
+  it("today's app backup batch (article plus its tag, merge-written) is allowed", async () => {
+    const db = ownerDb();
+    const batch = writeBatch(db);
+    batch.set(doc(db, `users/${OWNER}/articles/item1`), { title: 'hello', timeUpdated: 2 }, { merge: true });
+    batch.set(doc(db, path), appTag, { merge: true });
+    await assertSucceeds(batch.commit());
+  });
+
+  it("today's app shape merge-written over a server tag keeps its origin and probability", async () => {
+    await seedAuto();
+    await assertSucceeds(setDoc(doc(ownerDb(), path), appTag, { merge: true }));
+    const snap = await getDoc(doc(ownerDb(), path));
+    expect(snap.get('origin')).toBe('auto');
+    expect(snap.get('probability')).toBe(0.82);
+  });
+
+  it('owner removing a server-applied tag (the tombstone) is allowed and keeps origin and probability', async () => {
+    await seedAuto();
+    await assertSucceeds(setDoc(doc(ownerDb(), path), { state: 'removed', updatedAt: NOW + 1 }, { merge: true }));
+    const snap = await getDoc(doc(ownerDb(), path));
+    expect(snap.get('state')).toBe('removed');
+    expect(snap.get('origin')).toBe('auto');
+    expect(snap.get('probability')).toBe(0.82);
+  });
+
+  it('owner approving a server suggestion is allowed', async () => {
+    await seedSuggested();
+    await assertSucceeds(setDoc(doc(ownerDb(), path), { state: 'applied', updatedAt: NOW + 1 }, { merge: true }));
+  });
+
+  it('owner re-adding a removed tag by hand (origin manual) is allowed', async () => {
+    await seedAuto();
+    await assertSucceeds(
+      setDoc(doc(ownerDb(), path), { state: 'applied', origin: 'manual', updatedAt: NOW + 1 }, { merge: true }),
+    );
+  });
+
+  it('owner deleting a tag is allowed', async () => {
+    await seedAuto();
+    await assertSucceeds(deleteDoc(doc(ownerDb(), path)));
+  });
+
+  // ── owner writes that are denied ─────────────────────────────────────────
+
+  it.each([
+    ['origin auto', { origin: 'auto' }],
+    ['origin gemini', { origin: 'gemini' }],
+    ['a probability', { probability: 0.9 }],
+    ['state pending (a vocabulary state)', { state: 'pending' }],
+    ['an unknown key', { confidence: 0.9 }],
+    ['a string updatedAt', { updatedAt: 'now' }],
+  ])('owner creating a tag with %s is denied', async (_name, extra) => {
+    await assertFails(setDoc(doc(ownerDb(), path), { itemId: 'item1', tag: 'zig', state: 'suggested', ...extra }));
+  });
+
+  it('owner changing the probability of a server tag is denied', async () => {
+    await seedAuto();
+    await assertFails(setDoc(doc(ownerDb(), path), { probability: 0.99 }, { merge: true }));
+  });
+
+  it('owner changing the origin of a tag to auto is denied', async () => {
+    await seedDoc(committed, path, { itemId: 'item1', tag: 'zig', state: 'applied', origin: 'manual', updatedAt: NOW });
+    await assertFails(setDoc(doc(ownerDb(), path), { origin: 'auto' }, { merge: true }));
+  });
+
+  it('owner changing the origin of a suggestion from gemini to auto is denied', async () => {
+    await seedSuggested();
+    await assertFails(setDoc(doc(ownerDb(), path), { origin: 'auto' }, { merge: true }));
+  });
+
+  it('owner setting a state outside the tag states is denied', async () => {
+    await seedAuto();
+    await assertFails(setDoc(doc(ownerDb(), path), { state: 'deleted' }, { merge: true }));
+  });
+
+  // ── other actors ─────────────────────────────────────────────────────────
+
+  it('another user cannot read, write or delete the owner tag', async () => {
+    await seedAuto();
+    await assertFails(getDoc(doc(otherDb(), path)));
+    await assertFails(setDoc(doc(otherDb(), path), appTag, { merge: true }));
+    await assertFails(deleteDoc(doc(otherDb(), path)));
+  });
+
+  it('an unauthenticated user cannot read or write a tag', async () => {
+    await seedAuto();
+    await assertFails(getDoc(doc(anonDb(), path)));
+    await assertFails(setDoc(doc(anonDb(), path), appTag));
+  });
+});
+
+describe('tag vocabulary (users/{uid}/tagVocabulary/{name})', () => {
+  const path = `users/${OWNER}/tagVocabulary/zig`;
+  const NOW = 1_764_412_476_000;
+  const entry = { name: 'zig', state: 'approved', origin: 'manual', createdAt: NOW, updatedAt: NOW };
+  const seedPending = () =>
+    seedDoc(committed, path, {
+      name: 'zig',
+      state: 'pending',
+      origin: 'gemini',
+      description: 'The Zig programming language.',
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+
+  it('owner creating an approved manual entry keyed by its name is allowed', async () => {
+    await assertSucceeds(setDoc(doc(ownerDb(), path), entry));
+    await assertSucceeds(getDoc(doc(ownerDb(), path)));
+  });
+
+  it.each([
+    ['suggested', { ...entry, state: 'suggested' }],
+    ['rejected', { ...entry, state: 'rejected' }],
+  ])('owner creating an entry with state %s is denied', async (_name, data) => {
+    await assertFails(setDoc(doc(ownerDb(), path), data));
+  });
+
+  it('owner creating an entry with no state is denied', async () => {
+    await assertFails(setDoc(doc(ownerDb(), path), { name: 'zig', origin: 'manual', createdAt: NOW, updatedAt: NOW }));
+  });
+
+  it('owner changing the state of an entry to one outside approved and pending is denied', async () => {
+    await seedPending();
+    await assertFails(setDoc(doc(ownerDb(), path), { state: 'suggested' }, { merge: true }));
+  });
+
+  it('owner approving a pending server entry is allowed and keeps its description', async () => {
+    await seedPending();
+    await assertSucceeds(setDoc(doc(ownerDb(), path), { state: 'approved', updatedAt: NOW + 1 }, { merge: true }));
+    const snap = await getDoc(doc(ownerDb(), path));
+    expect(snap.get('state')).toBe('approved');
+    expect(snap.get('description')).toBe('The Zig programming language.');
+  });
+
+  it('owner writing a description is denied, on a create and on an update', async () => {
+    await assertFails(setDoc(doc(ownerDb(), path), { ...entry, description: 'mine' }));
+    await seedPending();
+    await assertFails(setDoc(doc(ownerDb(), path), { description: 'mine' }, { merge: true }));
+  });
+
+  it('owner creating an entry with origin gemini is denied', async () => {
+    await assertFails(setDoc(doc(ownerDb(), path), { ...entry, origin: 'gemini' }));
+  });
+
+  it('owner creating an entry whose name differs from its id is denied', async () => {
+    await assertFails(setDoc(doc(ownerDb(), path), { ...entry, name: 'Zig' }));
+  });
+
+  it('owner deleting an entry is allowed', async () => {
+    await seedPending();
+    await assertSucceeds(deleteDoc(doc(ownerDb(), path)));
+  });
+
+  it('another user cannot read or write the owner vocabulary', async () => {
+    await seedPending();
+    await assertFails(getDoc(doc(otherDb(), path)));
+    await assertFails(setDoc(doc(otherDb(), path), entry));
+    await assertFails(setDoc(doc(otherDb(), `users/${OWNER}/tagVocabulary/new`), { ...entry, name: 'new' }));
+  });
+});
+
+describe('tagging status (users/{uid}/articles/{id}/tagging/status)', () => {
+  const path = `users/${OWNER}/articles/item1/tagging/status`;
+  const status = { status: 'tagged', at: 1_764_412_476_000 };
+
+  it('owner can read a server-written status', async () => {
+    await seedDoc(committed, path, status);
+    await assertSucceeds(getDoc(doc(ownerDb(), path)));
+  });
+
+  it('owner cannot create, update or delete the status', async () => {
+    await assertFails(setDoc(doc(ownerDb(), path), status));
+    await seedDoc(committed, path, status);
+    await assertFails(setDoc(doc(ownerDb(), path), { status: 'failed', reason: 'mine' }, { merge: true }));
+    await assertFails(deleteDoc(doc(ownerDb(), path)));
+  });
+
+  it('another user cannot read the owner status', async () => {
+    await seedDoc(committed, path, status);
+    await assertFails(getDoc(doc(otherDb(), path)));
+  });
+});
+
 describe('debug_logs (debug_logs/{uid}/sessions/{sessionId})', () => {
   it('owner can write then read their own session doc', async () => {
     const db = ownerDb();
