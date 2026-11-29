@@ -10,70 +10,92 @@ package com.jayteealao.trails.data.local.database
  */
 internal object ArticleSql {
 
-    /** Library list: live, not archived, newest first. Tags come from a per-row subquery, so there is no GROUP BY. */
+    /**
+     * Library list: live, not archived, newest first. The applied tags and the backend's suggestions
+     * come from two per-row subqueries, so there is no GROUP BY; removed tags (tombstones) are in neither.
+     */
     const val MAIN_LIST = """
         SELECT art.itemId, art.title, COALESCE(art.url, art.givenUrl) AS url, art.image,
         CASE WHEN art.favorite = '1' OR art.timeFavorited > 0 THEN 1 ELSE 0 END AS favorite,
         CASE WHEN art.timeRead IS NOT NULL AND art.timeRead > 0 THEN 1 ELSE 0 END AS isRead,
-        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t WHERE t.itemId = art.itemId) AS tagsString
+        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t
+            WHERE t.itemId = art.itemId AND t.state = '${TagRow.APPLIED}') AS tagsString,
+        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t
+            WHERE t.itemId = art.itemId AND t.state = '${TagRow.SUGGESTED}') AS suggestedTagsString
         FROM article AS art
         WHERE art.archived_at IS NULL AND art.deleted_at IS NULL
         ORDER BY art.timeAdded DESC
     """
 
-    /** Favourite list: live, not archived, latest favourite first. */
+    /** Favourite list: live, not archived, latest favourite first; tags and suggestions as [MAIN_LIST]. */
     const val FAVORITE_LIST = """
         SELECT art.itemId, art.title, COALESCE(art.url, art.givenUrl) AS url, art.image,
         CASE WHEN art.favorite = '1' OR art.timeFavorited > 0 THEN 1 ELSE 0 END AS favorite,
         CASE WHEN art.timeRead IS NOT NULL AND art.timeRead > 0 THEN 1 ELSE 0 END AS isRead,
-        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t WHERE t.itemId = art.itemId) AS tagsString
+        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t
+            WHERE t.itemId = art.itemId AND t.state = '${TagRow.APPLIED}') AS tagsString,
+        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t
+            WHERE t.itemId = art.itemId AND t.state = '${TagRow.SUGGESTED}') AS suggestedTagsString
         FROM article AS art
         WHERE art.timeFavorited > 0 AND art.archived_at IS NULL AND art.deleted_at IS NULL
         ORDER BY art.timeFavorited DESC, art.timeAdded DESC
     """
 
-    /** Archive list: live and archived, latest archived first. */
+    /** Archive list: live and archived, latest archived first; tags and suggestions as [MAIN_LIST]. */
     const val ARCHIVE_LIST = """
         SELECT art.itemId, art.title, COALESCE(art.url, art.givenUrl) AS url, art.image,
         CASE WHEN art.favorite = '1' OR art.timeFavorited > 0 THEN 1 ELSE 0 END AS favorite,
         CASE WHEN art.timeRead IS NOT NULL AND art.timeRead > 0 THEN 1 ELSE 0 END AS isRead,
-        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t WHERE t.itemId = art.itemId) AS tagsString
+        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t
+            WHERE t.itemId = art.itemId AND t.state = '${TagRow.APPLIED}') AS tagsString,
+        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t
+            WHERE t.itemId = art.itemId AND t.state = '${TagRow.SUGGESTED}') AS suggestedTagsString
         FROM article AS art
         WHERE art.archived_at IS NOT NULL AND art.deleted_at IS NULL
         ORDER BY art.archived_at DESC, art.timeAdded DESC
     """
 
     /**
-     * Live articles carrying [tag] under their itemId or their resolvedId, newest first. The
-     * two matches are two indexed lookups joined by UNION, not one OR join across columns.
+     * Live articles carrying [tag] as an applied tag under their itemId or their resolvedId,
+     * newest first. The two matches are two indexed lookups joined by UNION, not one OR join
+     * across columns. A suggestion or a tombstone of [tag] does not list the article.
      */
     const val TAG_LIST_BY_TAG = """
         SELECT art.itemId, art.title, COALESCE(art.url, art.givenUrl) AS url, art.image,
         CASE WHEN art.favorite = '1' OR art.timeFavorited > 0 THEN 1 ELSE 0 END AS favorite,
         CASE WHEN art.timeRead IS NOT NULL AND art.timeRead > 0 THEN 1 ELSE 0 END AS isRead,
         (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t
-            WHERE t.itemId IN (art.itemId, art.resolvedId)) AS tagsString
+            WHERE t.itemId IN (art.itemId, art.resolvedId) AND t.state = '${TagRow.APPLIED}') AS tagsString,
+        (SELECT GROUP_CONCAT(t.tag) FROM article_tags AS t
+            WHERE t.itemId IN (art.itemId, art.resolvedId) AND t.state = '${TagRow.SUGGESTED}') AS suggestedTagsString
         FROM article AS art
         WHERE art.deleted_at IS NULL
           AND art.itemId IN (
-            SELECT st.itemId FROM article_tags AS st WHERE st.tag = :tag
+            SELECT st.itemId FROM article_tags AS st WHERE st.tag = :tag AND st.state = '${TagRow.APPLIED}'
             UNION
             SELECT a.itemId FROM article_tags AS st JOIN article AS a ON a.resolvedId = st.itemId
-            WHERE st.tag = :tag)
+            WHERE st.tag = :tag AND st.state = '${TagRow.APPLIED}')
         ORDER BY art.timeAdded DESC
     """
 
     /**
-     * Tags with at least one non-deleted article, matched by itemId or resolvedId, so the
-     * list matches [TAG_LIST_BY_TAG]. Reading `article` also makes the Flow re-emit on deletes.
+     * The reader's tags: the approved vocabulary, with or without an article (an approved new
+     * tag is in the list at once), and the applied tags with at least one non-deleted article,
+     * matched by itemId or resolvedId as in [TAG_LIST_BY_TAG] (a tag a full sync restored before
+     * its vocabulary entry arrived). Pending vocabulary, suggestions and tombstones are left out.
+     * Reading `article` also makes the Flow re-emit on deletes.
      */
     const val ALL_TAGS = """
-        SELECT t.tag
-        FROM article_tags AS t
-        WHERE EXISTS (SELECT 1 FROM article AS a WHERE a.itemId = t.itemId AND a.deleted_at IS NULL)
-           OR EXISTS (SELECT 1 FROM article AS a WHERE a.resolvedId = t.itemId AND a.deleted_at IS NULL)
-        GROUP BY t.tag
-        ORDER BY LOWER(t.tag)
+        SELECT tag FROM (
+            SELECT v.name AS tag FROM tag_vocabulary AS v WHERE v.state = '${TagRow.APPROVED}'
+            UNION
+            SELECT t.tag AS tag
+            FROM article_tags AS t
+            WHERE t.state = '${TagRow.APPLIED}'
+              AND (EXISTS (SELECT 1 FROM article AS a WHERE a.itemId = t.itemId AND a.deleted_at IS NULL)
+                OR EXISTS (SELECT 1 FROM article AS a WHERE a.resolvedId = t.itemId AND a.deleted_at IS NULL))
+        )
+        ORDER BY LOWER(tag)
     """
 
     /**

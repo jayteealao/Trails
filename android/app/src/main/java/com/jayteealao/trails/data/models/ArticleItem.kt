@@ -11,10 +11,13 @@ data class ArticleItem(
     val image: String? = null,
     val favorite: Boolean = false,
     val isRead: Boolean = false,
+    /** The applied tags, comma-joined. */
     val tagsString: String? = "",
     val snippet: String? = null,
     val deletedAt: Long? = null,
     val archivedAt: Long? = null,
+    /** The backend's suggestions for the article, comma-joined; null when there is none. */
+    val suggestedTagsString: String? = null,
 ) {
     val domain: String by lazy {
         try {
@@ -27,5 +30,10 @@ data class ArticleItem(
 
     val tags: List<String> by lazy {
         tagsString?.split(",")?.map { it.trim() } ?: emptyList()
+    }
+
+    /** The suggested tags, after the applied ones on the list; empty when there is none. */
+    val suggestedTags: List<String> by lazy {
+        suggestedTagsString?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
     }
 }

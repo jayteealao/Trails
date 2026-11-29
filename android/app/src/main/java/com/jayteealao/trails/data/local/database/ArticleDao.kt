@@ -81,8 +81,9 @@ interface ArticleDao {
     fun getArticlesWithTag(tag: String): PagingSource<Int, ArticleItem>
 
     /**
-     * Tags with at least one non-deleted article, matched by itemId or resolvedId, so the
-     * list matches [getArticlesWithTag]. Reading `article` also makes the Flow re-emit on deletes.
+     * The reader's tags: the approved vocabulary and the applied tags with at least one
+     * non-deleted article, matched by itemId or resolvedId as [getArticlesWithTag] matches them.
+     * Reading `article` also makes the Flow re-emit on deletes.
      */
     @Query(ArticleSql.ALL_TAGS)
     fun getAllTags(): Flow<List<String>>
@@ -114,7 +115,7 @@ interface ArticleDao {
     @Query(ArticleSql.BY_RESOLVED_ID)
     suspend fun getArticleByResolvedId(resolvedId: String): Article?
 
-    /** Articles with the given ids; excludes deleted articles. */
+    /** Articles with the given ids and their applied tags; excludes deleted articles. */
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
     @RewriteQueriesToDropUnusedColumns
     @Query(
@@ -125,7 +126,7 @@ interface ArticleDao {
         art.excerpt AS snippet,
         GROUP_CONCAT(tag.tag) AS tagsString
         FROM article AS art
-        LEFT JOIN article_tags AS tag ON art.itemId = tag.itemId
+        LEFT JOIN article_tags AS tag ON art.itemId = tag.itemId AND tag.state = '${TagRow.APPLIED}'
         WHERE art.itemId IN (:ids) AND art.deleted_at IS NULL
         GROUP BY art.itemId
         """
@@ -254,9 +255,8 @@ interface ArticleDao {
     @Query("DELETE FROM article_tags WHERE itemId = :itemId")
     suspend fun deleteAllTagsForArticle(itemId: String)
 
-    @Query("""
-        SELECT tag FROM article_tags WHERE itemId = :itemId
-    """)
+    /** The applied tags of [itemId]: no suggestion and no tombstone. */
+    @Query("SELECT tag FROM article_tags WHERE itemId = :itemId AND state = '${TagRow.APPLIED}'")
     suspend fun getArticleTags(itemId: String): List<String>
 
     /**
