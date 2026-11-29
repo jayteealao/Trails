@@ -5,8 +5,18 @@ import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import type { Firestore } from 'firebase-admin/firestore';
 
-/** Production Firestore project these scripts target via ADC. */
-export const PROJECT_ID = 'trails-e428e';
+/**
+ * The Firebase project these scripts target, from `BACKFILL_PROJECT_ID`. There
+ * is no default and no fallback to the ambient gcloud or ADC project: a run
+ * without it refuses to start and names the variable.
+ */
+export function requireProjectId(): string {
+  const projectId = process.env['BACKFILL_PROJECT_ID'];
+  if (!projectId) {
+    throw new Error('set BACKFILL_PROJECT_ID to the Firebase project to target; refusing to guess the project');
+  }
+  return projectId;
+}
 
 /** Abort window before any write/delete against production. */
 const PROD_ABORT_MS = 5_000;
@@ -56,11 +66,10 @@ export function parseArgs(argv: readonly string[] = process.argv.slice(2)): CliA
  * a CLI module for its exported logic never touches credentials. */
 export function getDb(): Firestore {
   if (getApps().length === 0) {
-    // Pin the production project so the script can never silently target
-    // whatever project ambient ADC resolves to. The emulator path keeps default
-    // resolution — FIRESTORE_EMULATOR_HOST routes the SDK to the emulator.
-    const usingEmulator = process.env['FIRESTORE_EMULATOR_HOST'] != null;
-    initializeApp(usingEmulator ? undefined : { projectId: PROJECT_ID });
+    // Pin the project from BACKFILL_PROJECT_ID on every path, so the script can
+    // never silently target whatever project ambient ADC resolves to.
+    // FIRESTORE_EMULATOR_HOST still routes the SDK to the emulator.
+    initializeApp({ projectId: requireProjectId() });
   }
   return getFirestore();
 }
@@ -70,11 +79,13 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Make the write target explicit before any destructive operation. When the
- * emulator host is set we proceed immediately; against production we warn and
- * wait a short abort window (skippable with `--yes`).
+ * Make the write target explicit before any destructive operation. It refuses
+ * to start without `BACKFILL_PROJECT_ID`. When the emulator host is set we
+ * proceed immediately; against a real project we warn and wait a short abort
+ * window (skippable with `--yes`).
  */
 export async function assertTargetEnv(skipWait = false): Promise<void> {
+  const projectId = requireProjectId();
   const emulator = process.env['FIRESTORE_EMULATOR_HOST'];
   if (emulator) {
     console.log(`[backfill-scripts] targeting EMULATOR ${emulator}`);
@@ -82,7 +93,7 @@ export async function assertTargetEnv(skipWait = false): Promise<void> {
   }
 
   console.warn(
-    `[backfill-scripts] targeting PRODUCTION ${PROJECT_ID} — press Ctrl-C now to abort.`,
+    `[backfill-scripts] targeting PRODUCTION ${projectId} — press Ctrl-C now to abort.`,
   );
   if (skipWait) return;
 
