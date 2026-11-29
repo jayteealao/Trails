@@ -12,21 +12,28 @@ Two stacks that together form the Trails read-it-later app:
 ## How the stacks connect
 
 - Both write to the **same Firebase project** (`trails-e428e`).
-- Trails calls Warg's `POST /begin` when the user saves a URL.
-- Warg writes archive metadata + artifact pointers into `articles/{itemId}` in Firestore.
+- When the user saves a URL, the Trails app writes it to Firestore at `users/{uid}/articles/{itemId}`. The app never calls Warg directly.
+- The `onUserArticleSave` Cloud Function ([`warg/cloud-functions/user-triggers/src/index.ts`](./warg/cloud-functions/user-triggers/src/index.ts)) fires on that create, links the user article to a shared article (its `canonicalId`) and calls the Warg gateway's `POST /begin`. The `retryArchive` callable in the same file starts a retry the same way.
+- Warg writes archive metadata + artifact pointers into the shared article `articles/{canonicalId}` in Firestore.
 - Trails reads back via `fetchWargMetadata()` — the contract is enforced by [`shared-types/WargMetadata.md`](./shared-types/WargMetadata.md).
 
 ```
 [ Android share sheet ]
         │ URL
         ▼
-[ android/ Trails app ] ──POST /begin──▶ [ warg/ gateway ]
-        ▲                                       │
-        │ read metadata + artifacts             ▼
-   [ Firebase project trails-e428e ] ◀──writes── [ warg/ workflow → renderers → GCS ]
-        ▲
-        │ rules apply
-   [ firebase/ firestore.rules + storage.rules ]
+[ android/ Trails app ]
+        │ writes users/{uid}/articles/{itemId}
+        │ (and later reads the archive metadata + artifacts back)
+        ▼
+[ Firebase project trails-e428e ]  ◀── writes articles/{canonicalId} ──┐
+        │ onCreate                                                     │
+        ▼                                                              │
+[ warg/ onUserArticleSave (user-triggers) ]                            │
+        │ POST /begin                                                  │
+        ▼                                                              │
+[ warg/ gateway ] ──▶ [ warg/ workflow → renderers → GCS ] ────────────┘
+
+[ firebase/ firestore.rules + storage.rules ] ── rules apply to the Firebase project
 ```
 
 ## Quick start
