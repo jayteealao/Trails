@@ -170,6 +170,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
       ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
       attempt,
       ...outcome.counts,
+      geminiCalled: false,
       durationMs: now() - started,
     });
     return outcome;

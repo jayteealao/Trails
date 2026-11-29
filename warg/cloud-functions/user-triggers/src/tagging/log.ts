@@ -3,16 +3,32 @@ import { createHash } from 'node:crypto';
 /**
  * The tagging signals: one JSON line per event on Cloud Logging. A line names
  * the item id and a short hash of the uid, never the raw uid, and never the
- * article text, title, URL, a tag name, a description or the API key; the
- * signatures below have no place for any of them.
+ * article text, title, URL, a tag name, a description, a prompt, a reply or
+ * an API key; the signatures below have no place for any of them, and the one
+ * that takes a tag name hashes it.
  */
 
 export type TaggingTrigger = 'archive_complete' | 'save_existing' | 'retry' | 'backfill';
 
+function shortHash(value: string): string {
+  return createHash('sha256').update(value).digest('hex').slice(0, 12);
+}
+
 /** The first 12 hex characters of the uid's SHA-256. */
 export function uidHash(uid: string): string {
-  return createHash('sha256').update(uid).digest('hex').slice(0, 12);
+  return shortHash(uid);
 }
+
+/** The first 12 hex characters of the tag name's SHA-256: a log line never names a tag. */
+export function tagHash(name: string): string {
+  return shortHash(name);
+}
+
+/** What became of a new-tag proposal. */
+export type ProposalOutcome = 'written' | 'below_bar' | 'duplicate' | 'rejected';
+
+/** What became of a description build. */
+export type DescriptionBuildOutcome = 'built' | 'no_sources' | 'already_described' | 'rejected' | 'failed';
 
 function emit(severity: 'INFO' | 'WARNING' | 'ERROR', fields: Record<string, unknown>): void {
   const line = JSON.stringify({ severity, ...fields });
@@ -61,6 +77,47 @@ export function logJevCall(fields: {
   });
 }
 
+/** One Gemini request. `itemId` is absent for a description; `status` is the HTTP status, `timeout` or `network`. */
+export function logGeminiCall(fields: {
+  itemId?: string;
+  purpose: 'propose' | 'describe';
+  model: string;
+  status: number | string;
+  retries: number;
+  latencyMs: number;
+  proposalOutcome?: ProposalOutcome;
+}): void {
+  const ok = typeof fields.status === 'number' && fields.status >= 200 && fields.status < 300;
+  emit(ok ? 'INFO' : 'WARNING', {
+    event: 'gemini_call',
+    item_id: fields.itemId ?? null,
+    purpose: fields.purpose,
+    model: fields.model,
+    status: fields.status,
+    retries: fields.retries,
+    latency_ms: fields.latencyMs,
+    proposal_outcome: fields.proposalOutcome ?? null,
+  });
+}
+
+/** One description build of a vocabulary entry. The name is hashed here and never logged. */
+export function logTagDescriptionBuilt(fields: {
+  uid: string;
+  name: string;
+  sourceArticleCount: number;
+  chars: number;
+  outcome: DescriptionBuildOutcome;
+}): void {
+  emit(fields.outcome === 'failed' ? 'ERROR' : 'INFO', {
+    event: 'tag_description_built',
+    tag_hash: tagHash(fields.name),
+    uid_hash: uidHash(fields.uid),
+    source_article_count: fields.sourceArticleCount,
+    chars: fields.chars,
+    outcome: fields.outcome,
+  });
+}
+
 /** The end of one run. */
 export function logTaggingRun(fields: {
   itemId: string;
@@ -76,6 +133,8 @@ export function logTaggingRun(fields: {
   appliedCount: number;
   suggestedCount: number;
   tombstonedSkipped: number;
+  geminiCalled: boolean;
+  proposalOutcome?: ProposalOutcome;
   durationMs: number;
 }): void {
   emit(fields.outcome === 'failed' ? 'ERROR' : 'INFO', {
@@ -92,7 +151,8 @@ export function logTaggingRun(fields: {
     applied_count: fields.appliedCount,
     suggested_count: fields.suggestedCount,
     tombstoned_skipped: fields.tombstonedSkipped,
-    gemini_called: false,
+    gemini_called: fields.geminiCalled,
+    proposal_outcome: fields.proposalOutcome ?? null,
     duration_ms: fields.durationMs,
   });
 }
