@@ -3,5 +3,5 @@
 # Only the names in secrets.required of wrangler.jsonc are read from .dev.vars.
 INTERNAL_API_KEY=replace-me
 ARCHIVE_GATEWAY_KEY=replace-me
-# The functions emulator URL of archiveGateway (firebase emulators:start, project demo-trails).
-CLOUD_FN_BASE_URL=http://127.0.0.1:5001/demo-trails/us-central1/archiveGateway
+# The functions emulator URL of archiveGateway (firebase emulators:start, project demo-trails; functions port 8080 in firebase.json).
+CLOUD_FN_BASE_URL=http://127.0.0.1:8080/demo-trails/us-central1/archiveGateway
