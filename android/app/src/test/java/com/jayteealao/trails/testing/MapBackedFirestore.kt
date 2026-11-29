@@ -8,6 +8,7 @@ import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QueryDocumentSnapshot
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
@@ -22,7 +23,10 @@ import io.mockk.mockk
  * Batches record each `set(ref, data, options)` and apply them to [docs] on `commit()`,
  * merging fields as `SetOptions.merge()` does. A collection's `get()` serves the docs
  * stored directly under its path as query snapshots (`id`, `data`); `toObject` is never
- * stubbed, so the code under test has to read the stored maps. A field map is stored as
+ * stubbed, so the code under test has to read the stored maps. A collection's
+ * `whereGreaterThan(field, value).get()` serves the docs under it whose numeric [field] is
+ * greater than [value] (a doc without the field is left out, as Firestore does), and fails
+ * like `get()` for a path in [failingReads]. A field map is stored as
  * it is; any other written object is stored under the key `"object"`.
  *
  * References are cached per path, so a test can verify calls on
@@ -57,6 +61,15 @@ class MapBackedFirestore(uid: String = "u1") {
         every { ref.path } returns path
         every { ref.document(any()) } answers { document("$path/${firstArg<String>()}") }
         every { ref.get() } answers { query(path) }
+        every { ref.whereGreaterThan(any<String>(), any()) } answers {
+            val field = firstArg<String>()
+            val after = (secondArg<Any>() as Number).toDouble()
+            val filtered = mockk<Query>()
+            every { filtered.get() } answers {
+                query(path) { data -> ((data[field] as? Number)?.toDouble() ?: return@query false) > after }
+            }
+            filtered
+        }
         ref
     }
 
@@ -73,9 +86,12 @@ class MapBackedFirestore(uid: String = "u1") {
         docs.filterKeys { it.startsWith("$collectionPath/") && '/' !in it.removePrefix("$collectionPath/") }
             .mapKeys { it.key.removePrefix("$collectionPath/") }
 
-    private fun query(path: String): Task<QuerySnapshot> {
+    private fun query(
+        path: String,
+        matches: (Map<String, Any?>) -> Boolean = { true },
+    ): Task<QuerySnapshot> {
         if (path in failingReads) return Tasks.forException(IllegalStateException("read failed: $path"))
-        val snapshots: List<DocumentSnapshot> = docsUnder(path).map { (id, data) ->
+        val snapshots: List<DocumentSnapshot> = docsUnder(path).filterValues(matches).map { (id, data) ->
             val snap = mockk<QueryDocumentSnapshot>()
             every { snap.id } returns id
             @Suppress("UNCHECKED_CAST") // sdlc-debt: ceiling — Firestore types getData() as Map<String, Any>; the fake stores nullable values as written. Upgrade path: a typed fake store if a non-map value ever needs reading back.
