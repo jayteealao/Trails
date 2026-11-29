@@ -322,14 +322,14 @@ archives/{requestId}/manifest.json
   - store all artifacts in R2
 
 ### Status model (UI-facing only)
-Statuses (for display/convenience, not authoritative truth):
-- `queued → rendering → extracting → uploading → done`
-- `failed` (terminal)
+The logger derives a display stage from events (`workers/logger/src/LoggerDO.ts` `deriveStage()`; types `RequestStage` and `TerminalState` in `packages/shared/src/logging.ts`). It is for display/convenience, not authoritative truth:
+- `queued → rendering → deriving → persisting`
+- ending in `done`, `failed` or `incomplete` (done, but the diagnostics show missing artifacts)
 
 On any failure:
-- write `status=failed` to DO (as a derived convenience)
-- record a useful error message
+- emit `step.failed` for the failed step and `request.failed` for the request, with a useful error message
 - log context (step name, url, request_id)
+- the logger derives `failed` from `request.failed` (or `workflow.failed`); nothing writes a status field
 
 ### Standards (important)
 Practicality and simplicity:
