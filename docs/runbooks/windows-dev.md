@@ -107,7 +107,8 @@ runs on the Linux CI runners and on Linux and macOS machines, which need LF.
 
    A worker with a Browser Rendering or Workers AI binding (for example the
    renderer or singlefile worker) always reaches Cloudflare for that binding.
-   With no Cloudflare token set, start it with `cf dev --local`.
+   With no Cloudflare token set, start it from the worker folder with
+   `pnpm exec cf dev --local`.
 
 ## Search with fd and rg
 
