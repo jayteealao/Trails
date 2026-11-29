@@ -142,7 +142,8 @@ set -euo pipefail
 # function keys). Before any deploy, deploy.sh checks that each listed secret
 # has an enabled latest version (`gcloud secrets versions describe latest`)
 # and stops with exit 3 naming each missing one, so firebase-tools never
-# prompts for it. The deploy configuration GCS_BUCKET and GCS_PROJECT_ID
+# prompts for it. The deploy configuration GATEWAY_URL (archive-gateway/.env,
+# user-triggers/.env and backfill-archiver/.env), GCS_BUCKET and GCS_PROJECT_ID
 # (archive-gateway/.env and dashboard-api/.env), DASHBOARD_USER_ID
 # (dashboard-api/.env), BACKFILL_USER_ID and BACKFILL_PASS_LABEL
 # (backfill-archiver/.env) must be
@@ -841,12 +842,14 @@ private_functions_for() {
 }
 
 # Deploy configuration each codebase requires in cloud-functions/<fn>/.env
-# (firebase-tools would otherwise prompt for it).
+# (firebase-tools would otherwise prompt for it). It must name every param of
+# REQUIRED_PARAMS in check-function-bundle.mjs; a unit test compares the two.
 required_function_params_for() {
   case "$1" in
-    archive-gateway)   echo "GCS_BUCKET GCS_PROJECT_ID" ;;
+    archive-gateway)   echo "GATEWAY_URL GCS_BUCKET GCS_PROJECT_ID" ;;
+    user-triggers)     echo "GATEWAY_URL" ;;
     dashboard-api)     echo "DASHBOARD_USER_ID GCS_BUCKET GCS_PROJECT_ID" ;;
-    backfill-archiver) echo "BACKFILL_USER_ID BACKFILL_PASS_LABEL" ;;
+    backfill-archiver) echo "BACKFILL_USER_ID BACKFILL_PASS_LABEL GATEWAY_URL" ;;
     *)                 echo "" ;;
   esac
 }
