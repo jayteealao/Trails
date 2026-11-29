@@ -246,4 +246,21 @@ describe('checkParams', () => {
   test('names the four deployed functions', () => {
     assert.deepEqual(Object.keys(REQUIRED_PARAMS).sort(), ['archive-gateway', 'backfill-archiver', 'dashboard-api', 'user-triggers']);
   });
+  test('every required param is in the deploy pre-check of deploy.sh', () => {
+    // deploy.sh refuses a deploy whose .env lacks a name of
+    // required_function_params_for(); a param missing there would pass that
+    // check and fail later, inside firebase deploy.
+    const script = readFileSync(join(import.meta.dirname, '..', 'deploy.sh'), 'utf8');
+    const body = script.match(/^required_function_params_for\(\) \{\n([\s\S]*?)\n\}/m);
+    assert.ok(body, 'required_function_params_for() not found in deploy.sh');
+    const listed = {};
+    for (const [, fn, names] of body[1].matchAll(/^\s*([a-z-]+)\)\s+echo "([^"]*)"/gm)) {
+      listed[fn] = names.split(/\s+/).filter(Boolean);
+    }
+    for (const [fn, names] of Object.entries(REQUIRED_PARAMS)) {
+      for (const name of names) {
+        assert.ok((listed[fn] ?? []).includes(name), `deploy.sh required_function_params_for ${fn} lacks ${name}`);
+      }
+    }
+  });
 });

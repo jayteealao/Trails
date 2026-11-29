@@ -62,6 +62,10 @@ done
 echo "DASHBOARD_USER_ID=harness-user" >>"$FIX/cloud-functions/dashboard-api/.env"
 echo "BACKFILL_USER_ID=harness-user" >>"$FIX/cloud-functions/backfill-archiver/.env"
 echo "BACKFILL_PASS_LABEL=1" >>"$FIX/cloud-functions/backfill-archiver/.env"
+# The gateway URL of the functions that call the gateway (a harness name, not the real one).
+for fn in archive-gateway user-triggers backfill-archiver; do
+  echo "GATEWAY_URL=https://harness-gateway.invalid" >>"$FIX/cloud-functions/$fn/.env"
+done
 # The GCS bucket and project of the upload functions (harness names, not real ones).
 for fn in archive-gateway dashboard-api; do
   echo "GCS_BUCKET=harness-bucket" >>"$FIX/cloud-functions/$fn/.env"
@@ -979,10 +983,10 @@ scenario_fn_param_missing() {
   finish
 }
 
-# gcs_param_case <fn> <key> <sed script>: edit the key in the fixture .env of
+# required_param_case <fn> <key> <sed script> <label>: edit the key in the fixture .env of
 # <fn>, deploy, and expect the pre-check to refuse it by name.
-gcs_param_case() {
-  local fn="$1" key="$2" case="fn-gcs-param-missing-$1-$2-$4" before="${#ERRORS[@]}" i
+required_param_case() {
+  local fn="$1" key="$2" case="fn-required-param-$1-$2-$4" before="${#ERRORS[@]}" i
   sed -i "$3" "$FIX/cloud-functions/$fn/.env"
   run_deploy "$case" -- --with-functions --skip-checks --allow-dirty
   git -C "$FIX" checkout -q -- "cloud-functions/$fn/.env"
@@ -997,12 +1001,24 @@ scenario_fn_gcs_param_missing() {
   LABEL="$SHA-dirty"
   for fn in archive-gateway dashboard-api; do
     for key in GCS_BUCKET GCS_PROJECT_ID; do
-      gcs_param_case "$fn" "$key" "/^${key}=/d" absent
+      required_param_case "$fn" "$key" "/^${key}=/d" absent
     done
   done
-  gcs_param_case dashboard-api GCS_BUCKET 's/^GCS_BUCKET=.*/GCS_BUCKET=/' empty
+  required_param_case dashboard-api GCS_BUCKET 's/^GCS_BUCKET=.*/GCS_BUCKET=/' empty
   LABEL="$SHA"
   NAME="fn-gcs-param-missing"
+  finish
+}
+
+scenario_fn_gateway_url_missing() {
+  start fn-gateway-url-missing
+  LABEL="$SHA-dirty"
+  for fn in archive-gateway user-triggers backfill-archiver; do
+    required_param_case "$fn" GATEWAY_URL "/^GATEWAY_URL=/d" absent
+  done
+  required_param_case user-triggers GATEWAY_URL 's/^GATEWAY_URL=.*/GATEWAY_URL=/' empty
+  LABEL="$SHA"
+  NAME="fn-gateway-url-missing"
   finish
 }
 
@@ -1310,7 +1326,7 @@ ALL=(full-success secrets-list-fails secret-missing secret-missing-last-worker r
   functions-only functions-only-usage rules-only rules-only-usage dual-accept-unset secret-in-env
   rules-first-stamp rules-reused-stamp rules-released-zero rules-hash-mismatch rules-storage-drift
   rules-placeholder-missing rules-gcloud-unauth rules-release-unit
-  fn-secret-missing fn-secret-disabled fn-param-missing fn-gcs-param-missing fn-public-invoker
+  fn-secret-missing fn-secret-disabled fn-param-missing fn-gcs-param-missing fn-gateway-url-missing fn-public-invoker
   invoker-table-sync function-configs-no-rules
   link-check-plans-change link-check-not-production-dry-run link-check-missing-report link-check-skipped
   link-check-rules-only rules-gate-marker-removals rules-gate-missing-report rules-gate-not-production
