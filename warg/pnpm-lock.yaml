@@ -181,6 +181,9 @@ importers:
 
   cloud-functions/user-triggers:
     dependencies:
+      '@google-cloud/storage':
+        specifier: 7.21.0
+        version: 7.21.0
       firebase-admin:
         specifier: 14.5.0
         version: 14.5.0
@@ -6689,7 +6692,7 @@ snapshots:
 
   compressible@2.0.18:
     dependencies:
-      mime-db: 1.52.0
+      mime-db: 1.54.0
 
   compression@1.8.2:
     dependencies:
