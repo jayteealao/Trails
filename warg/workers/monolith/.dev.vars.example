@@ -1,0 +1,6 @@
+# Copy to .dev.vars for wrangler dev (monolith runs a container, so cf dev cannot run it yet).
+# Production values are Worker secrets in Cloudflare (pnpm exec cf workers secrets update <NAME> --worker monolith); never put one in this file.
+# Only the names in secrets.required of wrangler.jsonc are read from .dev.vars.
+INTERNAL_API_KEY=replace-me
+# MONOLITH_SERVICE_URL is optional and not a declared secret, so .dev.vars cannot set it:
+# pass wrangler dev --var MONOLITH_SERVICE_URL:<url> to try the fallback service.
