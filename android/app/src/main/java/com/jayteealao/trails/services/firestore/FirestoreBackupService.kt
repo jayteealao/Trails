@@ -8,6 +8,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.WriteBatch
 import com.jayteealao.trails.data.local.database.Article
+import com.jayteealao.trails.data.local.database.TagVocabularyEntry
 import com.jayteealao.trails.network.ArticleAuthors
 import com.jayteealao.trails.network.ArticleImages
 import com.jayteealao.trails.network.ArticleTags
@@ -99,11 +100,7 @@ class FirestoreBackupService @Inject constructor(
         }
         batch.set(articleRef, articleToSave.toBackupFields(), SetOptions.merge())
         // Write tags into the same batch (efficiency-2: no separate per-article commit).
-        tags.forEach { tag ->
-            val tagRef = articleRef.collection(TAGS_COLLECTION)
-                .document("${tag.itemId}_${tag.tag}")
-            batch.set(tagRef, tag, SetOptions.merge())
-        }
+        tags.forEach { tag -> addTagToBatch(batch, articleRef, tag) }
         rows.images.forEach { image ->
             val imageRef = articleRef.collection(IMAGES_COLLECTION).document(rowDocId(image.imageId))
             batch.set(imageRef, image.toFirestoreFields(), SetOptions.merge())
@@ -116,6 +113,16 @@ class FirestoreBackupService @Inject constructor(
             val videoRef = articleRef.collection(VIDEOS_COLLECTION).document(rowDocId(video.videoId))
             batch.set(videoRef, video.toFirestoreFields(), SetOptions.merge())
         }
+    }
+
+    /**
+     * Merge [tag] into its tag doc through the tag codec: the app's fields only, so the
+     * backend's origin and score stay on the doc, and a removed tag is written as a tombstone
+     * (`state: removed`) on the same doc instead of leaving the old doc to come back.
+     */
+    private fun addTagToBatch(batch: WriteBatch, articleRef: DocumentReference, tag: ArticleTags) {
+        val tagRef = articleRef.collection(TagWire.COLLECTION).document(TagWire.docId(tag.itemId, tag.tag))
+        batch.set(tagRef, tag.toFirestoreFields(), SetOptions.merge())
     }
 
     /**
@@ -166,11 +173,7 @@ class FirestoreBackupService @Inject constructor(
                 addArticleToBatch(batch, articleRef, article, rows = ArticleRows(images, authors, videos))
 
                 // Save tags
-                tags.forEach { tag ->
-                    val tagRef = articleRef.collection(TAGS_COLLECTION)
-                        .document("${tag.itemId}_${tag.tag}")
-                    batch.set(tagRef, tag, SetOptions.merge())
-                }
+                tags.forEach { tag -> addTagToBatch(batch, articleRef, tag) }
 
                 // Save domain metadata if present
                 domainMetadata?.let { metadata ->
@@ -490,6 +493,101 @@ class FirestoreBackupService @Inject constructor(
                 .toMap()
         }
     }
+
+    /**
+     * The tag docs of [articleIds] changed after [since] (epoch millis of their `updatedAt`),
+     * read as rows through the tag codec: one range query per article, up to
+     * [RESTORE_TAG_CHUNK_SIZE] at a time. Every article read maps to its changed rows (empty
+     * when none changed). Returns null when no user is signed in or any read failed, so the
+     * caller stores nothing and keeps its cursor.
+     */
+    suspend fun pullChangedTags(articleIds: List<String>, since: Long): Map<String, List<ArticleTags>>? {
+        val user = getCurrentUser() ?: return null
+        if (articleIds.isEmpty()) return emptyMap()
+        val pulled = mutableMapOf<String, List<ArticleTags>>()
+        for (chunk in articleIds.chunked(RESTORE_TAG_CHUNK_SIZE)) {
+            val reads = coroutineScope {
+                chunk.map { articleId ->
+                    async {
+                        try {
+                            val snap = getUserArticlesCollection(user.uid)
+                                .document(articleId)
+                                .collection(TagWire.COLLECTION)
+                                .whereGreaterThan(TagWire.UPDATED_AT, since)
+                                .get()
+                                .await()
+                            articleId to snap.documents.mapNotNull { tagFromFirestore(it.data ?: emptyMap(), articleId) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.w(e, "pullChangedTags: failed to read the tags of $articleId")
+                            null
+                        }
+                    }
+                }.awaitAll()
+            }
+            for (read in reads) {
+                if (read == null) return null
+                pulled[read.first] = read.second
+            }
+        }
+        return pulled
+    }
+
+    /**
+     * The vocabulary entries changed after [since], read through the vocabulary codec.
+     * Returns null when no user is signed in or the read failed.
+     */
+    suspend fun pullChangedVocabulary(since: Long): List<TagVocabularyEntry>? {
+        val user = getCurrentUser() ?: return null
+        return try {
+            getUserVocabularyCollection(user.uid)
+                .whereGreaterThan(TagWire.Vocabulary.UPDATED_AT, since)
+                .get()
+                .await()
+                .documents
+                .mapNotNull { vocabularyFromFirestore(it.id, it.data ?: emptyMap()) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "pullChangedVocabulary: failed to read the tag vocabulary")
+            null
+        }
+    }
+
+    /**
+     * Merge [entries] into the reader's vocabulary docs in one batch, through the vocabulary
+     * codec (never the description). An entry whose name cannot be a doc id is skipped and
+     * logged, so one odd name never fails the batch.
+     */
+    suspend fun pushVocabulary(entries: List<TagVocabularyEntry>): Result<Unit> = withAuthenticatedUser { user ->
+        try {
+            val writable = entries.filter { entry ->
+                isWritableDocId(entry.name).also { ok ->
+                    if (!ok) Timber.w("pushVocabulary: skipped a tag whose name is not a valid doc id")
+                }
+            }
+            if (writable.isNotEmpty()) {
+                val batch = firestore.batch()
+                val collection = getUserVocabularyCollection(user.uid)
+                writable.forEach { entry ->
+                    batch.set(collection.document(entry.name), entry.toFirestoreFields(), SetOptions.merge())
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to push ${entries.size} tag vocabulary entries")
+            Result.failure(e)
+        }
+    }
+
+    private fun getUserVocabularyCollection(userId: String) =
+        firestore.collection(USERS_COLLECTION)
+            .document(userId)
+            .collection(TagWire.Vocabulary.COLLECTION)
 
     /**
      * Restore images for a specific article. Rows are read through the row codec:
