@@ -370,7 +370,7 @@ Typical:
 - `pnpm -r typecheck`
 - `pnpm -r lint`
 - `pnpm -r format`
-- `pnpm --filter @shared test`
+- `pnpm --filter @warg/shared test`
 
 Run one worker:
 - `pnpm --filter <worker-name> dev` (`cf dev`; monolith still uses `wrangler dev`), or `pnpm exec cf dev` in that worker folder.
