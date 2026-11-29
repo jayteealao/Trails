@@ -181,8 +181,12 @@ interface ArticleDao {
             """)
     suspend fun updateUnfurledDetails(itemId: String, title: String, url: String, image: String?, hasImage: Boolean, excerpt: String, normalizedUrl: String)
 
-    @Query("UPDATE article SET excerpt = :excerpt WHERE itemId = :itemId")
-    suspend fun updateExcerpt(itemId: String, excerpt: String)
+    /**
+     * Stores a generated excerpt and raises the article version, as [bringBack] does, so the next
+     * push sends the excerpt. The new time is always later than the stored one.
+     */
+    @Query("UPDATE article SET excerpt = :excerpt, timeUpdated = MAX(:now, timeUpdated + 1) WHERE itemId = :itemId")
+    suspend fun updateExcerpt(itemId: String, excerpt: String, now: Long)
 
     @Query("UPDATE article SET text = :text, text_source = :source, resolved = 2 WHERE itemId = :itemId")
     suspend fun updateTextWithSource(itemId: String, text: String?, source: String)

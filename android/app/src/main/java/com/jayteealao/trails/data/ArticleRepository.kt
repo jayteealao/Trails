@@ -114,6 +114,7 @@ interface ArticleRepository: Syncable {
     /** Takes back a [delete], on this phone and, by the sync, in the backup. */
     suspend fun restore(itemId: String)
 
+    /** Stores a generated excerpt; it reaches the backup with the next sync. */
     suspend fun updateExcerpt(itemId: String, excerpt: String)
 
     override fun synchronize()
@@ -361,7 +362,7 @@ class ArticleRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateExcerpt(itemId: String, excerpt: String) {
-        articleDao.updateExcerpt(itemId, excerpt)
+        articleDao.updateExcerpt(itemId, excerpt, System.currentTimeMillis())
     }
 
     /**
