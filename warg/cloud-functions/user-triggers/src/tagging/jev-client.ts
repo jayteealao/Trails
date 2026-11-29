@@ -74,16 +74,17 @@ export class JevRejectedError extends Error {
 
 const BODY_LIMIT = 300;
 
-function isRetryableStatus(status: number): boolean {
+/** 408, 429 and 5xx pass; a later attempt may succeed. */
+export function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
 }
 
-function sleep(ms: number): Promise<void> {
+export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** A response body for an error message: cut short, with the key removed should the service echo it. */
-function errorDetail(body: string, apiKey: string): string {
+export function errorDetail(body: string, apiKey: string): string {
   const safe = apiKey ? body.split(apiKey).join('[redacted]') : body;
   return safe.slice(0, BODY_LIMIT);
 }
@@ -112,12 +113,13 @@ export function parseAnswers(body: unknown, sentKeys: ReadonlySet<string>): Pick
   return { answers, usage: typeof inputTokens === 'number' ? { inputTokens } : {} };
 }
 
-type Attempt =
+export type Attempt =
   | { kind: 'response'; status: number; body: string }
   | { kind: 'timeout' }
   | { kind: 'network'; detail: string };
 
-async function attemptOnce(
+/** One request with its own timeout: the response, a timeout, or a dropped connection. */
+export async function attemptOnce(
   url: string,
   init: RequestInit,
   timeoutMs: number,
