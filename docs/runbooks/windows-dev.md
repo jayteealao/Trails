@@ -53,8 +53,8 @@ From `android/`:
 
 Use JDK 21. The repo's `.gitattributes` keeps `gradlew.bat` with CRLF line
 endings and every other text file, `gradlew` included, with LF. Do not convert
-their line endings: a `gradlew` with CRLF fails in Git Bash, and a
-`gradlew.bat` with LF can fail in `cmd`.
+their line endings: `gradlew.bat` is a Windows batch file, and `gradlew` also
+runs on the Linux CI runners and on Linux and macOS machines, which need LF.
 
 ## Run Warg with pnpm and cf
 
