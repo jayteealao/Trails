@@ -132,7 +132,7 @@ set -euo pipefail
 # Required secrets per function (Secret Manager). required_function_secrets_for()
 # below is the list:
 #   archive-gateway:   ARCHIVE_GATEWAY_KEY, GATEWAY_LOG_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
-#   user-triggers:     PUBLIC_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, TYPESAFE_API_KEY
+#   user-triggers:     PUBLIC_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, TYPESAFE_API_KEY, GEMINI_API_KEY
 #   backfill-archiver: PUBLIC_API_KEY, BACKFILL_STATUS_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
 #   dashboard-api:     DASHBOARD_API_KEY
 # archive-gateway, backfill-archiver and dashboard-api also need
@@ -821,7 +821,7 @@ deploy_worker() {
 function_names_for() {
   case "$1" in
     archive-gateway)   echo "archiveGateway" ;;
-    user-triggers)     echo "onUserArticleSave retryArchive onSharedArticleReadable onUserArticleLinked" ;;
+    user-triggers)     echo "onUserArticleSave retryArchive onSharedArticleReadable onUserArticleLinked onTagVocabularyWritten" ;;
     backfill-archiver) echo "backfillArchiver backfillStatus articleStatusDerive" ;;
     dashboard-api)     echo "dashboardApi" ;;
     *)                 echo "" ;;
@@ -835,7 +835,7 @@ function_names_for() {
 # deploy harness fails when an exported function outside this table is neither.
 private_functions_for() {
   case "$1" in
-    user-triggers)     echo "onUserArticleSave onSharedArticleReadable onUserArticleLinked" ;;
+    user-triggers)     echo "onUserArticleSave onSharedArticleReadable onUserArticleLinked onTagVocabularyWritten" ;;
     backfill-archiver) echo "backfillArchiver articleStatusDerive" ;;
     *)                 echo "" ;;
   esac
@@ -874,7 +874,7 @@ required_function_secrets_for() {
   local names
   case "$1" in
     archive-gateway)   names="ARCHIVE_GATEWAY_KEY GATEWAY_LOG_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET" ;;
-    user-triggers)     names="PUBLIC_API_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET TYPESAFE_API_KEY" ;;
+    user-triggers)     names="PUBLIC_API_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET TYPESAFE_API_KEY GEMINI_API_KEY" ;;
     backfill-archiver) names="PUBLIC_API_KEY BACKFILL_STATUS_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET" ;;
     dashboard-api)     names="DASHBOARD_API_KEY" ;;
     *)                 names="" ;;
