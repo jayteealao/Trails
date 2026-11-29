@@ -20,6 +20,7 @@ import com.jayteealao.trails.services.firestore.FirestoreBackupService
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
 import com.jayteealao.trails.services.firestore.SyncRunResult
 import com.jayteealao.trails.services.firestore.SyncTimeoutException
+import com.jayteealao.trails.services.firestore.TagPullResult
 import com.jayteealao.trails.services.firestore.isTransientSyncFailure
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -65,6 +66,8 @@ class SyncWorkerResultTest {
             Configuration.Builder().setExecutor(SynchronousExecutor()).build()
         )
         syncManager = mockk()
+        // Each signed-in sync run pulls the backend's tag changes after its push.
+        coEvery { syncManager.pullTagChanges() } returns TagPullResult(completed = true)
     }
 
     private suspend fun runSyncWorker(): ListenableWorker.Result {
@@ -89,6 +92,23 @@ class SyncWorkerResultTest {
             coEvery { syncManager.pushLocalChanges() } returns outcome
             assertEquals("outcome ${outcome.status}", expected, runSyncWorker())
         }
+    }
+
+    @Test
+    fun syncWorker_pullsTagsAfterThePush_andAFailedPullKeepsThePushResult() = runTest {
+        coEvery { syncManager.pushLocalChanges() } returns SyncRunResult(pushed = 1, failed = 0)
+        coEvery { syncManager.pullTagChanges() } throws IllegalStateException("pull failed")
+
+        assertEquals(ListenableWorker.Result.success(), runSyncWorker())
+        coVerify(exactly = 1) { syncManager.pullTagChanges() }
+    }
+
+    @Test
+    fun syncWorker_skipsTheTagPullWithNoUser() = runTest {
+        coEvery { syncManager.pushLocalChanges() } returns SyncRunResult(pushed = 0, failed = 0, noUser = true)
+
+        runSyncWorker()
+        coVerify(exactly = 0) { syncManager.pullTagChanges() }
     }
 
     @Test
@@ -155,6 +175,7 @@ class SyncWorkerResultTest {
         coEvery { dao.countArticlesModifiedSince(1_000L, any()) } returns 1
         coEvery { dao.getArticlesModifiedSinceKeyset(1_000L, any(), any(), any(), 50) } returns listOf(Article(itemId = "a1"))
         coEvery { dao.getTagsForArticles(listOf("a1")) } returns emptyList()
+        coEvery { dao.getPendingVocabulary(any()) } returns emptyList()
         coEvery { dao.getImagesForArticles(listOf("a1")) } returns emptyList()
         coEvery { dao.getAuthorsForArticles(listOf("a1")) } returns emptyList()
         coEvery { dao.getVideosForArticles(listOf("a1")) } returns emptyList()

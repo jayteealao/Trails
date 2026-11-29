@@ -64,6 +64,14 @@ class FirestoreSyncManagerTest {
         coEvery { articleDao.recordPushResults(any(), any()) } returns Unit
         // Every push chunk reads its articles' tags; none unless a test says otherwise.
         coEvery { articleDao.getTagsForArticles(any()) } returns emptyList()
+        // Outside a first sync the push sends every tag of an article never backed up and
+        // only the unsent ones of the others; no article is backed up unless a test says so.
+        coEvery { articleDao.getSyncState(any()) } returns null
+        // Every push run then sends the unsent vocabulary entries; none here.
+        coEvery { articleDao.getPendingVocabulary(any()) } returns emptyList()
+        // A restore merges remote tags with the local rows; none here.
+        coEvery { articleDao.getTagRowsForArticles(any()) } returns emptyList()
+        coEvery { articleDao.upsertTagRows(any()) } returns Unit
         // A run with nothing left to push checks whether its window saw any change.
         coEvery { articleDao.countArticlesChangedInWindow(any(), any()) } returns 0
         // Every push chunk and local-wins push reads the articles' image and author rows,
@@ -251,15 +259,15 @@ class FirestoreSyncManagerTest {
     }
 
     /**
-     * B2 efficiency-3: [handleRemoteArticleChange] conflict-update path calls
-     * [deleteAllTagsForArticle] exactly once and never calls [deleteArticleTag].
+     * A restore merges the remote tags with the local rows: a local tag Firestore lacks and a
+     * local tombstone survive, a remote tag the phone lacks is stored, and no tag is deleted.
      *
      * Exercised via [applyRemoteArticles] which is the only caller of
      * [handleRemoteArticleChange]. We stub [restoreAllArticlesPaginated] to invoke
      * the [onPage] callback synchronously so the Room calls are observable.
      */
     @Test
-    fun `handleRemoteArticleChange uses deleteAllTagsForArticle not per-tag deletes`() = runTest {
+    fun `handleRemoteArticleChange merges remote tags without deleting local rows`() = runTest {
         every { auth.currentUser } returns signedInUser("u1")
 
         val remoteArticle = Article(itemId = "r1", timeUpdated = 200)
@@ -267,12 +275,20 @@ class FirestoreSyncManagerTest {
         val localArticle = Article(itemId = "r1", timeUpdated = 100)
         coEvery { articleDao.getArticleById("r1") } returns localArticle
         coEvery { articleDao.upsertRestoredArticle(any(), any()) } returns Unit
-        coEvery { articleDao.deleteAllTagsForArticle("r1") } returns Unit
-        coEvery { articleDao.insertArticleTags(any()) } returns Unit
+        coEvery { articleDao.getTagRowsForArticles(listOf("r1")) } returns listOf(
+            ArticleTags(itemId = "r1", tag = "local-only", updatedAt = 50),
+            ArticleTags(itemId = "r1", tag = "garden", state = "removed", updatedAt = 50),
+        )
+        val stored = slot<List<ArticleTags>>()
+        coEvery { articleDao.upsertTagRows(capture(stored)) } returns Unit
 
         // batchRestoreArticleTags returns pre-fetched tags for the article.
-        coEvery { firestoreBackupService.batchRestoreArticleTags(listOf("r1")) } returns
-            mapOf("r1" to listOf(ArticleTags(itemId = "r1", tag = "kotlin")))
+        coEvery { firestoreBackupService.batchRestoreArticleTags(listOf("r1")) } returns mapOf(
+            "r1" to listOf(
+                ArticleTags(itemId = "r1", tag = "kotlin", updatedAt = 60),
+                ArticleTags(itemId = "r1", tag = "garden", origin = "gemini", updatedAt = 90),
+            )
+        )
 
         // Use performFullSync → restore scenario to invoke applyRemoteArticles.
         // CR-2 fix: performFullSync now uses getUserMetaSnapshot() instead of isFirstSync().
@@ -291,7 +307,8 @@ class FirestoreSyncManagerTest {
 
         manager.performFullSync()
 
-        coVerify(exactly = 1) { articleDao.deleteAllTagsForArticle("r1") }
+        assertEquals(listOf("kotlin"), stored.captured.map { it.tag })
+        coVerify(exactly = 0) { articleDao.deleteAllTagsForArticle(any()) }
         coVerify(exactly = 0) { articleDao.deleteArticleTag(any(), any()) }
     }
 

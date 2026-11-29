@@ -59,6 +59,8 @@ class FirestoreSyncManagerReconcileTest {
         coEvery { articleDao.getVideosForArticles(any()) } returns emptyList()
         // Every push chunk reads its articles' tags; none here.
         coEvery { articleDao.getTagsForArticles(any()) } returns emptyList()
+        // Every push run then sends the unsent vocabulary entries; none here.
+        coEvery { articleDao.getPendingVocabulary(any()) } returns emptyList()
         manager = FirestoreSyncManager(
             context = context,
             firestore = firestore,
