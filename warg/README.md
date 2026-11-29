@@ -199,7 +199,9 @@ locally.
 
 Function secrets and deploy configuration: before any deploy that includes the
 functions, the script checks that every Secret Manager secret the functions
-bind has an enabled latest version, that `archive-gateway/.env` and
+bind has an enabled latest version, that `archive-gateway/.env`,
+`user-triggers/.env` and `backfill-archiver/.env` set `GATEWAY_URL` (the
+gateway worker's base URL), that `archive-gateway/.env` and
 `dashboard-api/.env` both set `GCS_BUCKET` and `GCS_PROJECT_ID` (the
 production bucket and its Google Cloud project), that `dashboard-api/.env` sets
 `DASHBOARD_USER_ID`, and that `backfill-archiver/.env` sets `BACKFILL_USER_ID` and `BACKFILL_PASS_LABEL`. A
