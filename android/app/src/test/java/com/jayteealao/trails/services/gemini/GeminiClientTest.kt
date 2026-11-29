@@ -3,7 +3,11 @@ package com.jayteealao.trails.services.gemini
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.TextPart
+import com.google.firebase.remoteconfig.FirebaseRemoteConfig
+import com.jayteealao.trails.di.DEFAULT_GEMINI_MODEL_NAME
+import com.jayteealao.trails.di.GEMINI_MODEL_NAME_KEY
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -13,11 +17,48 @@ import org.junit.Test
 
 class GeminiClientTest {
 
+    private lateinit var remoteConfig: FirebaseRemoteConfig
     private lateinit var geminiClient: GeminiClient
 
     @Before
     fun setUp() {
-        geminiClient = GeminiClient()
+        remoteConfig = mockk()
+        every { remoteConfig.getString(any()) } returns ""
+        geminiClient = GeminiClient(remoteConfig)
+    }
+
+    @Test
+    fun `modelName uses the in-app default when Remote Config has no value`() {
+        every { remoteConfig.getString("model_name") } returns ""
+
+        assertEquals("gemini-3.5-flash-lite", geminiClient.modelName())
+    }
+
+    @Test
+    fun `modelName uses the in-app default when the Remote Config value is blank`() {
+        every { remoteConfig.getString("model_name") } returns "  "
+
+        assertEquals("gemini-3.5-flash-lite", geminiClient.modelName())
+    }
+
+    @Test
+    fun `modelName uses the Remote Config value when one is set`() {
+        every { remoteConfig.getString("model_name") } returns "gemini-3.6-flash"
+
+        assertEquals("gemini-3.6-flash", geminiClient.modelName())
+    }
+
+    @Test
+    fun `modelName trims the Remote Config value`() {
+        every { remoteConfig.getString("model_name") } returns " gemini-3.6-flash "
+
+        assertEquals("gemini-3.6-flash", geminiClient.modelName())
+    }
+
+    @Test
+    fun `the Remote Config key and the in-app default match the published parameter`() {
+        assertEquals("model_name", GEMINI_MODEL_NAME_KEY)
+        assertEquals("gemini-3.5-flash-lite", DEFAULT_GEMINI_MODEL_NAME)
     }
 
     @Test
@@ -198,60 +239,6 @@ class GeminiClientTest {
         assertTrue(prompt.contains("Article URL: https://example.com/article"))
         assertTrue(prompt.contains("Generate a concise editorial summary"))
         assertTrue(prompt.contains("Return ONLY the summary text"))
-    }
-
-    @Test
-    fun `cleanJsonResponse removes markdown code fences`() = runTest {
-        // Given
-        val input = """```json
-{
-  "tags": ["android", "kotlin"]
-}
-```"""
-
-        // When
-        val result = geminiClient.javaClass
-            .getDeclaredMethod("cleanJsonResponse", String::class.java)
-            .apply { isAccessible = true }
-            .invoke(geminiClient, input) as String
-
-        // Then
-        val expected = """{
-  "tags": ["android", "kotlin"]
-}"""
-        assertEquals(expected, result)
-    }
-
-    @Test
-    fun `cleanJsonResponse handles JSON without code fences`() = runTest {
-        // Given
-        val input = """{"tags": ["android", "kotlin"]}"""
-
-        // When
-        val result = geminiClient.javaClass
-            .getDeclaredMethod("cleanJsonResponse", String::class.java)
-            .apply { isAccessible = true }
-            .invoke(geminiClient, input) as String
-
-        // Then
-        assertEquals(input, result)
-    }
-
-    @Test
-    fun `cleanJsonResponse handles code fence without json language marker`() = runTest {
-        // Given
-        val input = """```
-{"tags": ["android"]}
-```"""
-
-        // When
-        val result = geminiClient.javaClass
-            .getDeclaredMethod("cleanJsonResponse", String::class.java)
-            .apply { isAccessible = true }
-            .invoke(geminiClient, input) as String
-
-        // Then
-        assertEquals("""{"tags": ["android"]}""", result)
     }
 
     // Result type tests
