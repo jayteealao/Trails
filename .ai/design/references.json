@@ -4,13 +4,13 @@
       "key": "current-article-list",
       "kind": "screen",
       "file": ".ai/design/references/current-article-list.png",
-      "note": "Article list before auto-tagging, light theme, phone (captured with android CLI 2026-11-07)"
+      "note": "Article list before auto-tagging, light theme, phone (captured with android CLI 2026-11-07). Kept local by the maintainer's choice: the image is gitignored, so a clone does not have it."
     },
     {
       "key": "current-tag-sheet",
       "kind": "screen",
       "file": ".ai/design/references/current-tag-sheet.png",
-      "note": "Tag management sheet before auto-tagging: Refresh suggestions + Available tags (captured with android CLI 2026-11-07)"
+      "note": "Tag management sheet before auto-tagging: Refresh suggestions + Available tags (captured with android CLI 2026-11-07). Kept local by the maintainer's choice: the image is gitignored, so a clone does not have it."
     }
   ]
 }
