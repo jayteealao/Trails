@@ -37,6 +37,11 @@ export function testConfig(overrides: Partial<TaggingConfig> = {}): TaggingConfi
     suggestThreshold: 0.5,
     maxTextChars: TAGGING_DEFAULTS.maxTextChars,
     apiUrl: 'https://jev.test',
+    geminiModel: TAGGING_DEFAULTS.geminiModel,
+    geminiApiUrl: 'https://gemini.test',
+    newTagThreshold: 0.9,
+    tagNameMaxChars: TAGGING_DEFAULTS.tagNameMaxChars,
+    descriptionSourceArticles: TAGGING_DEFAULTS.descriptionSourceArticles,
     ...overrides,
   };
 }

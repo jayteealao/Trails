@@ -11,6 +11,8 @@ export const CF_ACCESS_CLIENT_ID = defineSecret('CF_ACCESS_CLIENT_ID');
 export const CF_ACCESS_CLIENT_SECRET = defineSecret('CF_ACCESS_CLIENT_SECRET');
 /** The TypeSafe API key of article tagging; bound only to the tagging triggers. */
 export const TYPESAFE_API_KEY = defineSecret('TYPESAFE_API_KEY');
+/** The Gemini API key of new-tag proposals and tag descriptions; bound only to the tagging triggers. */
+export const GEMINI_API_KEY = defineSecret('GEMINI_API_KEY');
 export const GATEWAY_URL = defineString('GATEWAY_URL', {
   description: 'Base URL of the gateway worker that archives saved articles. Required; there is no default.',
 });

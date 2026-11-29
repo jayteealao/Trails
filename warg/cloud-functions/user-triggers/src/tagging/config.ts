@@ -16,6 +16,11 @@ export const TAGGING_DEFAULTS = {
   suggestThreshold: '0.5',
   maxTextChars: 60_000,
   apiUrl: 'https://api.typesafe.ai',
+  geminiModel: 'gemini-3.5-flash-lite',
+  geminiApiUrl: 'https://generativelanguage.googleapis.com',
+  newTagThreshold: '0.9',
+  tagNameMaxChars: 32,
+  descriptionSourceArticles: 5,
 } as const;
 
 export const TAGGING_ENABLED = defineBoolean('TAGGING_ENABLED', {
@@ -42,6 +47,26 @@ export const JEV_API_URL = defineString('JEV_API_URL', {
   default: TAGGING_DEFAULTS.apiUrl,
   description: 'Base URL of the TypeSafe API.',
 });
+export const GEMINI_MODEL = defineString('GEMINI_MODEL', {
+  default: TAGGING_DEFAULTS.geminiModel,
+  description: 'The Gemini model that proposes a new tag when none of the reader’s tags fit, and writes tag descriptions.',
+});
+export const GEMINI_API_URL = defineString('GEMINI_API_URL', {
+  default: TAGGING_DEFAULTS.geminiApiUrl,
+  description: 'Base URL of the Gemini API.',
+});
+export const NEW_TAG_THRESHOLD = defineString('NEW_TAG_THRESHOLD', {
+  default: TAGGING_DEFAULTS.newTagThreshold,
+  description: 'Probability at or above which a proposed new tag is suggested and joins the vocabulary as pending (a number in (0, 1]).',
+});
+export const TAG_NAME_MAX_CHARS = defineInt('TAG_NAME_MAX_CHARS', {
+  default: TAGGING_DEFAULTS.tagNameMaxChars,
+  description: 'The longest name, in characters, that a proposed new tag may have.',
+});
+export const DESCRIPTION_SOURCE_ARTICLES = defineInt('DESCRIPTION_SOURCE_ARTICLES', {
+  default: TAGGING_DEFAULTS.descriptionSourceArticles,
+  description: 'How many of the reader’s articles that carry a tag are read to write its description.',
+});
 
 /**
  * How long a tagging run that failed for a passing reason (the model service
@@ -59,6 +84,12 @@ export interface TaggingConfig {
   suggestThreshold: number;
   maxTextChars: number;
   apiUrl: string;
+  geminiModel: string;
+  geminiApiUrl: string;
+  /** P at or above it suggests a proposed new tag and adds it to the vocabulary as pending. */
+  newTagThreshold: number;
+  tagNameMaxChars: number;
+  descriptionSourceArticles: number;
 }
 
 /** A tagging param holds a value that the run cannot use. The message names the param. */
@@ -77,12 +108,19 @@ function parseThreshold(name: string, raw: string): number {
   return value;
 }
 
+function positiveInt(name: string, value: number): number {
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new TaggingConfigError(`${name} must be a positive integer, found ${value}`);
+  }
+  return value;
+}
+
 /**
  * The tagging configuration, read now. A param with no value in the
  * environment (a local or emulator run; a deploy writes every default) takes
  * its default. Throws `TaggingConfigError` naming the param when a bar is not
  * a number in (0, 1], when the suggest bar is not below the apply bar, or when
- * the text cap is not a positive number.
+ * a count or a cap is not a positive integer.
  */
 export function readTaggingConfig(): TaggingConfig {
   const apply = parseThreshold(TAG_APPLY_THRESHOLD.name, TAG_APPLY_THRESHOLD.value() || TAGGING_DEFAULTS.applyThreshold);
@@ -95,10 +133,16 @@ export function readTaggingConfig(): TaggingConfig {
       `${TAG_SUGGEST_THRESHOLD.name} (${suggest}) must be below ${TAG_APPLY_THRESHOLD.name} (${apply})`
     );
   }
-  const maxTextChars = TAGGING_MAX_TEXT_CHARS.value() || TAGGING_DEFAULTS.maxTextChars;
-  if (!Number.isInteger(maxTextChars) || maxTextChars <= 0) {
-    throw new TaggingConfigError(`${TAGGING_MAX_TEXT_CHARS.name} must be a positive integer, found ${maxTextChars}`);
-  }
+  const newTag = parseThreshold(NEW_TAG_THRESHOLD.name, NEW_TAG_THRESHOLD.value() || TAGGING_DEFAULTS.newTagThreshold);
+  const maxTextChars = positiveInt(TAGGING_MAX_TEXT_CHARS.name, TAGGING_MAX_TEXT_CHARS.value() || TAGGING_DEFAULTS.maxTextChars);
+  const tagNameMaxChars = positiveInt(
+    TAG_NAME_MAX_CHARS.name,
+    TAG_NAME_MAX_CHARS.value() || TAGGING_DEFAULTS.tagNameMaxChars
+  );
+  const descriptionSourceArticles = positiveInt(
+    DESCRIPTION_SOURCE_ARTICLES.name,
+    DESCRIPTION_SOURCE_ARTICLES.value() || TAGGING_DEFAULTS.descriptionSourceArticles
+  );
   return {
     enabled: TAGGING_ENABLED.value(),
     model: JEV_MODEL.value() || TAGGING_DEFAULTS.model,
@@ -106,5 +150,10 @@ export function readTaggingConfig(): TaggingConfig {
     suggestThreshold: suggest,
     maxTextChars,
     apiUrl: JEV_API_URL.value() || TAGGING_DEFAULTS.apiUrl,
+    geminiModel: GEMINI_MODEL.value() || TAGGING_DEFAULTS.geminiModel,
+    geminiApiUrl: GEMINI_API_URL.value() || TAGGING_DEFAULTS.geminiApiUrl,
+    newTagThreshold: newTag,
+    tagNameMaxChars,
+    descriptionSourceArticles,
   };
 }
