@@ -294,3 +294,51 @@ test('(ab) an archive kind row whose App column is neither yes nor a reasoned no
   assert.ok(run.stderr.includes('`pdf`'), run.stderr);
   assert.ok(run.stderr.includes('Archive kinds'), run.stderr);
 });
+
+const TAG_DOC = 'shared-types/TagSchema.md';
+const TAG_TS = 'warg/packages/shared/src/tag-contract.ts';
+const TAG_WIRE = 'android/app/src/main/java/com/jayteealao/trails/services/firestore/TagWire.kt';
+const RULES = 'firebase/firestore.rules';
+
+test('(ac) a tag doc field renamed in the app tag wire names fails and names that file and the field only', () => {
+  const run = runOnFixture([[TAG_WIRE, '"updatedAt"', '"updatedAtMs"']]);
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.includes(TAG_WIRE), run.stderr);
+  assert.ok(run.stderr.includes('updatedAt'), run.stderr);
+  assert.ok(!run.stderr.includes(TAG_TS), run.stderr);
+});
+
+test('(ad) a tag doc field renamed in the Warg tag contract module fails and names that file and the field', () => {
+  const run = runOnFixture([[TAG_TS, 'probability?:', 'confidence?:']]);
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.includes(TAG_TS), run.stderr);
+  assert.ok(run.stderr.includes('probability'), run.stderr);
+  assert.ok(!run.stderr.includes(TAG_WIRE), run.stderr);
+});
+
+test('(ae) a tag field found only inside a longer key in the Warg tag contract module is missing', () => {
+  const run = runOnFixture([[TAG_TS, 'state:', 'stateLabel:']]);
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.includes(TAG_TS), run.stderr);
+  assert.ok(run.stderr.includes('field(s): state'), run.stderr);
+});
+
+test('(af) a tag state renamed in the rules fails and names the rules file and the state', () => {
+  const run = runOnFixture([[RULES, "'removed'", "'deleted'"]]);
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.includes(RULES), run.stderr);
+  assert.ok(run.stderr.includes('removed'), run.stderr);
+});
+
+test('(ag) a vocabulary state missing from the app tag wire names fails and names it', () => {
+  const run = runOnFixture([[TAG_WIRE, '"pending"', '"waiting"']]);
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.includes(TAG_WIRE), run.stderr);
+  assert.ok(run.stderr.includes('pending'), run.stderr);
+});
+
+test('(ah) without the tag doc fields section the check fails and names the section', () => {
+  const run = runOnFixture([[TAG_DOC, '## Tag doc fields', '## Tag doc keys']]);
+  assert.equal(run.status, 1, run.stderr);
+  assert.ok(run.stderr.includes('Tag doc fields'), run.stderr);
+});

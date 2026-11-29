@@ -1,0 +1,27 @@
+// Fixture: the tag contract names of the rules, as the drift check reads them.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function tagDocFields() {
+      return ['itemId', 'tag', 'state', 'origin', 'probability', 'updatedAt', 'sortId', 'type'];
+    }
+    function isTagState(v) {
+      return v in ['applied', 'suggested', 'removed'];
+    }
+    function vocabularyFields() {
+      return ['name', 'state', 'description', 'origin', 'createdAt', 'updatedAt'];
+    }
+    function isVocabularyState(v) {
+      return v in ['approved', 'pending'];
+    }
+    match /users/{userId}/articles/{articleId}/tags/{tagId} {
+      allow create: if request.resource.data.get('origin', 'manual') == 'manual';
+    }
+    match /users/{userId}/articles/{articleId}/tagging/{statusId} {
+      allow write: if false;
+    }
+    match /users/{userId}/tagVocabulary/{tagId} {
+      allow create: if false;
+    }
+  }
+}
