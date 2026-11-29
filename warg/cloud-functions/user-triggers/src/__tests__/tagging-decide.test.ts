@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TaggingConfigError, readTaggingConfig } from '../tagging/config.js';
-import { decideTag, taggingStartGate } from '../tagging/decide.js';
+import { decideTag, noneFit, taggingStartGate } from '../tagging/decide.js';
 
 const bars = { applyThreshold: 0.7, suggestThreshold: 0.5 };
 const READABLE = { archives: { readability: { status: 'success', gcs_path: 'gs://bucket/archives/a/readability/output.md.gz' } } };
@@ -71,9 +71,45 @@ test('a readable article goes ahead with the text path, whatever the vocabulary'
   });
 });
 
+// --- none fit ---
+
+const fit = (anyFit: number | undefined, probabilities: (number | undefined)[], vocabularySize = probabilities.length) =>
+  noneFit({ vocabularySize, anyFit, probabilities, suggestThreshold: 0.5 });
+
+test('an empty vocabulary means none fit', () => {
+  assert.equal(fit(undefined, [], 0), true);
+});
+
+test('an any_fit answer below 0.5 means none fit, whatever the tag scores', () => {
+  assert.equal(fit(0.3, [0.9]), true);
+});
+
+test('with any_fit yes, none fit only when no tag reaches the suggest bar', () => {
+  assert.equal(fit(0.8, [0.4, 0.2]), true);
+  assert.equal(fit(0.8, [0.6, 0.2]), false);
+  assert.equal(fit(0.8, [0.5]), false);
+});
+
+test('a missing any_fit answer decides nothing: the bar still applies', () => {
+  assert.equal(fit(undefined, [0.6]), false);
+  assert.equal(fit(undefined, [0.4, undefined]), true);
+});
+
 // --- the config ---
 
-const NAMES = ['TAGGING_ENABLED', 'JEV_MODEL', 'TAG_APPLY_THRESHOLD', 'TAG_SUGGEST_THRESHOLD', 'TAGGING_MAX_TEXT_CHARS', 'JEV_API_URL'];
+const NAMES = [
+  'TAGGING_ENABLED',
+  'JEV_MODEL',
+  'TAG_APPLY_THRESHOLD',
+  'TAG_SUGGEST_THRESHOLD',
+  'TAGGING_MAX_TEXT_CHARS',
+  'JEV_API_URL',
+  'GEMINI_MODEL',
+  'GEMINI_API_URL',
+  'NEW_TAG_THRESHOLD',
+  'TAG_NAME_MAX_CHARS',
+  'DESCRIPTION_SOURCE_ARTICLES',
+];
 
 function withEnv(values: Record<string, string>, fn: () => void) {
   return () => {
@@ -99,6 +135,11 @@ test('with no values set the config is the defaults, with tagging off', withEnv(
     suggestThreshold: 0.5,
     maxTextChars: 60000,
     apiUrl: 'https://api.typesafe.ai',
+    geminiModel: 'gemini-3.5-flash-lite',
+    geminiApiUrl: 'https://generativelanguage.googleapis.com',
+    newTagThreshold: 0.9,
+    tagNameMaxChars: 32,
+    descriptionSourceArticles: 5,
   });
 }));
 
@@ -118,6 +159,10 @@ for (const [name, value] of [
   ['TAG_APPLY_THRESHOLD', '1.5'],
   ['TAG_SUGGEST_THRESHOLD', '0'],
   ['TAG_SUGGEST_THRESHOLD', '-0.2'],
+  ['NEW_TAG_THRESHOLD', '1.2'],
+  ['NEW_TAG_THRESHOLD', 'sure'],
+  ['TAG_NAME_MAX_CHARS', '-1'],
+  ['DESCRIPTION_SOURCE_ARTICLES', '-3'],
 ] as const) {
   test(`${name}=${value} throws TaggingConfigError naming the param`, withEnv({ [name]: value }, () => {
     assert.throws(() => readTaggingConfig(), (error: unknown) => {
