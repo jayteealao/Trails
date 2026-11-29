@@ -16,8 +16,8 @@ import type {
 } from './types.js';
 import { KIND_TO_ARCHIVE_KEY } from './types.js';
 import { logEvent } from './logging.js';
+import { gcsBucket, gcsProjectId } from './config.js';
 
-const GCS_BUCKET = process.env['GCS_BUCKET'] ?? 'htbase-archives-standard';
 const SIGNED_URL_EXPIRY_MINUTES = 15;
 
 /**
@@ -45,6 +45,9 @@ export async function handleCreateUpload(
     }
 
     const { request_id, url, artifacts } = body;
+    // Read per request, before any Firestore write: a missing value answers 500 naming it.
+    const bucketName = gcsBucket();
+    const projectId = gcsProjectId();
     console.log(`[create-upload] Processing ${artifacts.length} artifacts for ${request_id}`);
 
     // Log persist.started event
@@ -57,10 +60,8 @@ export async function handleCreateUpload(
     );
 
     // Initialize GCS and Firestore
-    const storage = new Storage({
-      projectId: process.env['GCS_PROJECT_ID'] ?? 'trails-414917'
-    });
-    const bucket = storage.bucket(GCS_BUCKET);
+    const storage = new Storage({ projectId });
+    const bucket = storage.bucket(bucketName);
     const db = getFirestore();
 
     // Create or update Firestore document
@@ -93,8 +94,8 @@ export async function handleCreateUpload(
       archives[archiveKey] = {
         ...(existing ?? {}),
         status: 'uploading',
-        gcs_path: `gs://${GCS_BUCKET}/${getGcsPath(request_id, artifact.kind).path}`,
-        gcs_bucket: GCS_BUCKET,
+        gcs_path: `gs://${bucketName}/${getGcsPath(request_id, artifact.kind).path}`,
+        gcs_bucket: bucketName,
         started_at: startedAt,
       };
     }
