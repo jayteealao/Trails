@@ -5,11 +5,10 @@ import { handleCreateUpload } from './create-upload.js';
 import { handleFinalize } from './finalize.js';
 import { functionSecrets } from './secrets.js';
 
-// Initialize Firebase Admin (only once)
+// Initialize Firebase Admin (only once). The project is the one the function
+// runs in (GCLOUD_PROJECT, set by the runtime and the emulators).
 if (getApps().length === 0) {
-  initializeApp({
-    projectId: process.env['FIRESTORE_PROJECT_ID'] ?? 'trails-e428e'
-  });
+  initializeApp();
 }
 
 /**
