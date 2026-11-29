@@ -1,0 +1,11 @@
+{
+  "_comment": "Synthetic, not a recorded reply: shaped like the documented System One response (answers.<key>.noul, usage.input_tokens). The answers here are keyed by tag name; the test fake moves each one to the tag_<n> key that the request gave that name.",
+  "answers": {
+    "rust": { "noul": 0.92 },
+    "databases": { "noul": 0.61 },
+    "cooking": { "noul": 0.2 },
+    "gardening": { "noul": 0.95 },
+    "pwned": { "noul": 0.99 }
+  },
+  "usage": { "input_tokens": 1234 }
+}

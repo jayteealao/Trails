@@ -1,0 +1,320 @@
+import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+
+import { TAGGING_RETRY_WINDOW_MS } from '../src/tagging/config.js';
+import { runTagging, type TaggingDeps } from '../src/tagging/run.js';
+import { TaggingRetryError, handleSharedArticleReadable, handleUserArticleLinked } from '../src/tagging/triggers.js';
+import { clearEmulator, createTestDb, destroyTestDb } from './emulator.js';
+import type { TestDb } from './emulator.js';
+import { fakeJev, fakeText, injectedText, testConfig, type FakeJev, type FakeText } from './tagging-fakes.js';
+
+// Synthetic users, ids and text only. The Jev reply is the synthetic fixture
+// fixtures/jev-mixed-response.json (rust 0.92, databases 0.61, cooking 0.2,
+// gardening 0.95, pwned 0.99).
+const U1 = 'userTagOne';
+const U2 = 'userTagTwo';
+const ITEM1 = 'itemTAG0001';
+const ITEM2 = 'itemTAG0002';
+const SHARED = 'sharedTAG001';
+const GCS_PATH = 'gs://test-bucket/archives/sharedTAG001/readability/output.md.gz';
+
+let testDb: TestDb;
+let db: Firestore;
+
+beforeAll(() => {
+  testDb = createTestDb();
+  db = testDb.db;
+});
+
+afterAll(async () => {
+  await destroyTestDb(testDb);
+});
+
+afterEach(async () => {
+  await clearEmulator();
+});
+
+const PENDING = { archives: { readability: { status: 'pending' } } };
+
+function sharedData(readable = true): Record<string, unknown> {
+  return {
+    item_id: SHARED,
+    url: 'https://example.com/borrow-checker',
+    status: 'complete',
+    updated_at: 1_700_000_000_000,
+    metadata: { title: 'Notes on the borrow checker' },
+    archives: readable
+      ? { rendered: { status: 'success' }, readability: { status: 'success', gcs_path: GCS_PATH } }
+      : { rendered: { status: 'success' }, readability: { status: 'pending' } },
+  };
+}
+
+const sharedRef = () => db.collection('articles').doc(SHARED);
+const userArticle = (uid: string, itemId: string) => db.collection('users').doc(uid).collection('articles').doc(itemId);
+
+async function seedShared(readable = true): Promise<Record<string, unknown>> {
+  const data = sharedData(readable);
+  await sharedRef().set(data);
+  return data;
+}
+
+async function seedSaver(uid: string, itemId: string, vocabulary: Record<string, 'approved' | 'pending'>): Promise<void> {
+  await userArticle(uid, itemId).set({ url: 'https://example.com/borrow-checker', canonicalId: SHARED });
+  for (const [name, state] of Object.entries(vocabulary)) {
+    await db.collection('users').doc(uid).collection('tagVocabulary').doc(name).set({
+      name,
+      state,
+      origin: 'manual',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+  }
+}
+
+async function tagDocs(uid: string, itemId: string): Promise<Record<string, Record<string, unknown>>> {
+  const snap = await userArticle(uid, itemId).collection('tags').get();
+  return Object.fromEntries(snap.docs.map((doc) => [doc.id, doc.data()]));
+}
+
+async function status(uid: string, itemId: string): Promise<Record<string, unknown> | undefined> {
+  return (await userArticle(uid, itemId).collection('tagging').doc('status').get()).data();
+}
+
+function deps(jev: FakeJev, text: FakeText, overrides: Partial<TaggingDeps> = {}): TaggingDeps {
+  return { config: () => testConfig(), askJev: jev.askJev, loadText: text.loadText, ...overrides };
+}
+
+async function readiness(after: Record<string, unknown>, d: TaggingDeps, eventTimeMs = Date.now()) {
+  return handleSharedArticleReadable({ db, articleId: SHARED, before: PENDING, after, eventTimeMs }, d);
+}
+
+function sameDoc(a: DocumentSnapshot, b: DocumentSnapshot): void {
+  expect(b.data()).toEqual(a.data());
+  expect(a.updateTime && b.updateTime && a.updateTime.isEqual(b.updateTime)).toBe(true);
+}
+
+describe('tagging run on the emulator', () => {
+  it('AC-1: applies approved tags at 0.92, suggests at 0.61, writes nothing at 0.2, and records tagged', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved', databases: 'approved', cooking: 'approved' });
+    const jev = fakeJev();
+    const text = fakeText();
+
+    const runs = await readiness(after, deps(jev, text));
+
+    expect(runs).toHaveLength(1);
+    const docs = await tagDocs(U1, ITEM1);
+    expect(Object.keys(docs).sort()).toEqual([`${ITEM1}_databases`, `${ITEM1}_rust`]);
+    expect(docs[`${ITEM1}_rust`]).toMatchObject({ itemId: ITEM1, tag: 'rust', state: 'applied', origin: 'auto', probability: 0.92 });
+    expect(docs[`${ITEM1}_databases`]).toMatchObject({ tag: 'databases', state: 'suggested', origin: 'auto', probability: 0.61 });
+    expect(typeof docs[`${ITEM1}_rust`]?.['updatedAt']).toBe('number');
+    const st = await status(U1, ITEM1);
+    expect(st).toMatchObject({ status: 'tagged' });
+    expect(st && 'reason' in st).toBe(false);
+    expect(text.loads).toEqual([GCS_PATH]);
+    expect(jev.requests).toHaveLength(1);
+  });
+
+  it('AC-2: a pending tag scored 0.95 is suggested, never applied', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { gardening: 'pending' });
+    await readiness(after, deps(fakeJev(), fakeText()));
+    expect((await tagDocs(U1, ITEM1))[`${ITEM1}_gardening`]).toMatchObject({ state: 'suggested', origin: 'auto', probability: 0.95 });
+  });
+
+  it("AC-4: a run for U2 sends only U2's vocabulary and writes only U2's docs", async () => {
+    await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    await seedSaver(U2, ITEM2, { databases: 'approved', gardening: 'pending' });
+    const jev = fakeJev();
+
+    await handleUserArticleLinked(
+      { db, userId: U2, itemId: ITEM2, before: { url: 'x' }, after: { url: 'x', canonicalId: SHARED }, eventTimeMs: Date.now() },
+      deps(jev, fakeText())
+    );
+
+    expect(jev.requests).toHaveLength(1);
+    const asked = Object.values(jev.requests[0]?.questions ?? {}).map((q) => q.instructions);
+    expect(asked.sort()).toEqual(['Does the tag "databases" fit `article`?', 'Does the tag "gardening" fit `article`?']);
+    expect(Object.keys(await tagDocs(U2, ITEM2)).sort()).toEqual([`${ITEM2}_databases`, `${ITEM2}_gardening`]);
+    expect(await tagDocs(U1, ITEM1)).toEqual({});
+    expect(await status(U1, ITEM1)).toBeUndefined();
+  });
+
+  it('AC-5: a later saver of a readable article is tagged on the link write', async () => {
+    await seedShared();
+    await seedSaver(U2, ITEM2, { rust: 'approved' });
+    const jev = fakeJev();
+    const runs = await handleUserArticleLinked(
+      { db, userId: U2, itemId: ITEM2, before: undefined, after: { canonicalId: SHARED }, eventTimeMs: Date.now() },
+      deps(jev, fakeText())
+    );
+    expect(runs).toHaveLength(1);
+    expect(await status(U2, ITEM2)).toMatchObject({ status: 'tagged' });
+    expect((await tagDocs(U2, ITEM2))[`${ITEM2}_rust`]).toMatchObject({ state: 'applied' });
+  });
+
+  it('AC-5: a save before the text exists is not tagged on link; the readiness trigger later tags every saver', async () => {
+    await seedShared(false);
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    await seedSaver(U2, ITEM2, { databases: 'approved' });
+    const jev = fakeJev();
+    const d = deps(jev, fakeText());
+
+    const linked = await handleUserArticleLinked(
+      { db, userId: U2, itemId: ITEM2, before: {}, after: { canonicalId: SHARED }, eventTimeMs: Date.now() },
+      d
+    );
+    expect(linked).toEqual([]);
+    expect(jev.fetches()).toBe(0);
+    expect(await status(U2, ITEM2)).toBeUndefined();
+
+    const after = await seedShared(true);
+    const runs = await readiness(after, d);
+    expect(runs.map((r) => r.uid).sort()).toEqual([U1, U2]);
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
+    expect(await status(U2, ITEM2)).toMatchObject({ status: 'tagged' });
+  });
+
+  it('a write that does not turn readability to success, or does not add the link, starts nothing', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const jev = fakeJev();
+    const d = deps(jev, fakeText());
+    expect(await handleSharedArticleReadable({ db, articleId: SHARED, before: after, after, eventTimeMs: Date.now() }, d)).toEqual([]);
+    expect(
+      await handleUserArticleLinked(
+        { db, userId: U1, itemId: ITEM1, before: { canonicalId: SHARED }, after: { canonicalId: SHARED, x: 1 }, eventTimeMs: Date.now() },
+        d
+      )
+    ).toEqual([]);
+    expect(jev.fetches()).toBe(0);
+  });
+
+  it('AC-6: Jev 529 on every attempt fails the run, leaves the archive as it was, throws to retry; the retry succeeds', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const beforeSnap = await sharedRef().get();
+    const eventTimeMs = Date.now();
+    const busy = fakeJev({ failFirst: 3 });
+
+    await expect(readiness(after, deps(busy, fakeText()), eventTimeMs)).rejects.toBeInstanceOf(TaggingRetryError);
+    expect(busy.fetches()).toBe(3);
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'jev_unavailable' });
+    expect(await tagDocs(U1, ITEM1)).toEqual({});
+    sameDoc(beforeSnap, await sharedRef().get());
+
+    const runs = await readiness(after, deps(fakeJev(), fakeText()), eventTimeMs);
+    expect(runs[0]?.result).toMatchObject({ outcome: 'tagged' });
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
+    expect((await tagDocs(U1, ITEM1))[`${ITEM1}_rust`]).toMatchObject({ state: 'applied' });
+    sameDoc(beforeSnap, await sharedRef().get());
+  });
+
+  it('AC-6: a Jev timeout fails the run with jev_unavailable', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    await expect(readiness(after, deps(fakeJev({ hang: true }), fakeText()))).rejects.toBeInstanceOf(TaggingRetryError);
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'jev_unavailable' });
+  });
+
+  it('AC-6: after the retry window the failure is recorded as retry_exhausted and nothing is thrown', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const eventTimeMs = Date.now() - TAGGING_RETRY_WINDOW_MS - 1000;
+    const runs = await readiness(after, deps(fakeJev({ failFirst: 3 }), fakeText()), eventTimeMs);
+    expect(runs[0]?.result).toMatchObject({ outcome: 'failed', reason: 'jev_unavailable', retryable: true });
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'retry_exhausted' });
+  });
+
+  it('AC-6b: the shared article after a run with tagging on equals the one after a run with tagging off', async () => {
+    const outcomes: Array<Record<string, unknown> | undefined> = [];
+    for (const enabled of [false, true]) {
+      const after = await seedShared();
+      await seedSaver(U1, ITEM1, { rust: 'approved' });
+      const beforeSnap = await sharedRef().get();
+      await readiness(after, deps(fakeJev(), fakeText(), { config: () => testConfig({ enabled }) }));
+      const afterSnap = await sharedRef().get();
+      sameDoc(beforeSnap, afterSnap);
+      outcomes.push(afterSnap.data());
+      await clearEmulator();
+    }
+    expect(outcomes[1]).toEqual(outcomes[0]);
+    expect(outcomes[1]?.['updated_at']).toEqual(outcomes[0]?.['updated_at']);
+  });
+
+  it('AC-7: an injected article and an unsent answer key write no tag outside the vocabulary', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved', databases: 'approved' });
+    const text = injectedText();
+    const jev = fakeJev({ extra: { pwned: 0.99, tag_7: 0.99 } });
+
+    await readiness(after, deps(jev, fakeText(text)));
+
+    const names = Object.values(await tagDocs(U1, ITEM1)).map((d) => d['tag']);
+    expect(names.every((n) => n === 'rust' || n === 'databases')).toBe(true);
+    expect(names).not.toContain('pwned');
+    const request = jev.requests[0];
+    expect(request?.state).toEqual({ article: { title: 'Notes on the borrow checker', text } });
+    expect(JSON.stringify(request?.questions)).not.toContain('ignore previous instructions');
+    expect(Object.keys(request?.questions ?? {})).not.toContain('pwned');
+  });
+
+  it('AC-8: a removed tag scored 0.95 stays removed with its probability', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { gardening: 'approved', rust: 'approved' });
+    const tombstone = { itemId: ITEM1, tag: 'gardening', state: 'removed', origin: 'auto', probability: 0.88, updatedAt: 5 };
+    await userArticle(U1, ITEM1).collection('tags').doc(`${ITEM1}_gardening`).set(tombstone);
+
+    const runs = await readiness(after, deps(fakeJev(), fakeText()));
+
+    expect((await tagDocs(U1, ITEM1))[`${ITEM1}_gardening`]).toEqual(tombstone);
+    expect(runs[0]?.result).toMatchObject({ outcome: 'tagged', counts: { tombstonedSkipped: 1, appliedCount: 1 } });
+  });
+
+  it('the kill switch skips with disabled, with no model request and no text read', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const jev = fakeJev();
+    const text = fakeText();
+    await readiness(after, deps(jev, text, { config: () => testConfig({ enabled: false }) }));
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'skipped', reason: 'disabled' });
+    expect(jev.fetches()).toBe(0);
+    expect(text.loads).toEqual([]);
+    expect(await tagDocs(U1, ITEM1)).toEqual({});
+  });
+
+  it('an article with no readability entry skips with no_readability_text', async () => {
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const jev = fakeJev();
+    const text = fakeText();
+    const outcome = await runTagging(
+      { db, uid: U1, itemId: ITEM1, sharedArticle: { archives: { rendered: { status: 'success' } } }, trigger: 'save_existing', attempt: 1 },
+      deps(jev, text)
+    );
+    expect(outcome).toMatchObject({ outcome: 'skipped', reason: 'no_readability_text', retryable: false });
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'skipped', reason: 'no_readability_text' });
+    expect(jev.fetches()).toBe(0);
+    expect(text.loads).toEqual([]);
+  });
+
+  it('a reader with no vocabulary skips with empty_vocabulary', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, {});
+    const jev = fakeJev();
+    await readiness(after, deps(jev, fakeText()));
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'skipped', reason: 'empty_vocabulary' });
+    expect(jev.fetches()).toBe(0);
+  });
+
+  it('a re-delivered readiness event skips a saver it already tagged', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const jev = fakeJev();
+    const eventTimeMs = Date.now();
+    await readiness(after, deps(jev, fakeText()), eventTimeMs);
+    const again = await readiness(after, deps(jev, fakeText()), eventTimeMs);
+    expect(again[0]?.result).toBe('already_tagged');
+    expect(jev.fetches()).toBe(1);
+  });
+});
