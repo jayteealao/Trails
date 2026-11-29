@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
  * Runs every hand-written migration on the bundled SQLite engine and validates the result
  * against the exported schema of the next version, with a representative row carried through.
  *
- * Later schema versions add one test per migration here and extend [migrate1To11_chain].
+ * Later schema versions add one test per migration here and extend [migrate1To12_chain].
  */
 @RunWith(AndroidJUnit4::class)
 class MigrationTest {
@@ -225,14 +225,35 @@ class MigrationTest {
     }
 
     @Test
-    fun migrate1To11_chain() = runBlocking {
+    fun migrate11To12_tagStateAndVocabulary() = runBlocking {
+        helper.createDatabase(11).use { db ->
+            db.insertArticle("article", "a1", "Growing roses")
+            db.execSQL("INSERT INTO article_tags (itemId, tag, sortId, type) VALUES ('a1', 'garden', 1, 'user')")
+        }
+
+        helper.runMigrationsAndValidate(12, listOf(MIGRATION_11_12)).use { db ->
+            // The tag is kept as an applied manual tag, not pending a push.
+            assertEquals(
+                listOf("garden|applied|manual|0|0"),
+                db.texts("SELECT tag || '|' || state || '|' || origin || '|' || updatedAt || '|' || pendingPush FROM article_tags WHERE itemId = 'a1'"),
+            )
+            assertEquals(0L, db.long("SELECT COUNT(*) FROM pragma_table_info('article_tags') WHERE name IN ('sortId', 'type')"))
+            // The tag of the live article is an approved vocabulary entry.
+            assertEquals(listOf("garden|approved"), db.texts("SELECT name || '|' || state FROM tag_vocabulary"))
+            assertEquals(0L, db.long("SELECT COUNT(*) FROM sync_cursor"))
+            assertEquals(listOf("a1"), db.searchTitle("roses"))
+        }
+    }
+
+    @Test
+    fun migrate1To12_chain() = runBlocking {
         helper.createDatabase(1).use { db ->
             db.insertArticle("PocketArticle", "a1", "Growing roses", pocketId = "p1")
             db.insertArticle("PocketArticle", "a2", "Pruning apple trees")
             db.execSQL("INSERT INTO PocketTags (itemId, tag) VALUES ('a1', 'garden')")
         }
 
-        helper.runMigrationsAndValidate(11, ALL_MIGRATIONS.toList()).use { db ->
+        helper.runMigrationsAndValidate(12, ALL_MIGRATIONS.toList()).use { db ->
             assertEquals(2L, db.long("SELECT COUNT(*) FROM article"))
             assertEquals(listOf("garden"), db.texts("SELECT tag FROM article_tags WHERE itemId = 'a1'"))
             assertEquals(listOf("p1"), db.texts("SELECT articleId FROM article WHERE itemId = 'a1'"))
@@ -252,6 +273,9 @@ class MigrationTest {
                 ),
             )
             assertTrue("index_article_tags_tag" in db.texts("SELECT name FROM pragma_index_list('article_tags')"))
+            // Version 12: the tag is applied and manual, and the live article's tag is in the vocabulary.
+            assertEquals(listOf("applied|manual"), db.texts("SELECT state || '|' || origin FROM article_tags WHERE itemId = 'a1'"))
+            assertEquals(listOf("garden"), db.texts("SELECT name FROM tag_vocabulary"))
             assertEquals(2L, db.long("SELECT COUNT(*) FROM article_fts_docsize"))
         }
     }
