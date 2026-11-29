@@ -1136,9 +1136,16 @@ if [ "$WITH_FUNCTIONS" = true ]; then
       fi
     done
     for name in $(required_function_params_for "$fn"); do
-      if [ -z "$(sed -n "s/^${name}=//p" "cloud-functions/$fn/.env" | tr -d '\r' | tail -n 1)" ]; then
+      value="$(sed -n "s/^${name}=//p" "cloud-functions/$fn/.env" | tr -d '\r' | tail -n 1)"
+      if [ -z "$value" ]; then
         fail_target "function:$fn" failed 3 "cloud-functions/$fn/.env must set $name (deploy configuration)"
       fi
+      # The .env.example files hold emulator values (localhost, demo- projects);
+      # a copied example must not deploy. The message never prints the value.
+      case "$value" in
+        *127.0.0.1*|*localhost*|demo-*)
+          fail_target "function:$fn" failed 3 "cloud-functions/$fn/.env sets $name to a local emulator value; set the production value (deploy configuration)" ;;
+      esac
     done
   done
 fi
