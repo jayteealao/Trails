@@ -1,0 +1,6 @@
+# Copy to .dev.vars for cf dev.
+# Production values are Worker secrets in Cloudflare (pnpm exec cf workers secrets update <NAME> --worker singlefile); never put one in this file.
+# Only the names in secrets.required of wrangler.jsonc are read from .dev.vars.
+# The Browser Rendering binding is always remote, so cf dev needs a Cloudflare token;
+# run pnpm exec cf dev --local to start without one.
+INTERNAL_API_KEY=replace-me
