@@ -6,7 +6,15 @@ import { dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildFunctionBundle, npmOverrides, resolveSha, shaBanner } from '../build-function-bundle.mjs';
-import { bundleImports, checkFolder, checkLock, checkManifest, checkRepo } from '../check-function-bundle.mjs';
+import {
+  REQUIRED_PARAMS,
+  bundleImports,
+  checkFolder,
+  checkLock,
+  checkManifest,
+  checkParams,
+  checkRepo
+} from '../check-function-bundle.mjs';
 
 const temps = [];
 const tempDir = () => {
@@ -208,5 +216,34 @@ describe('checkRepo', () => {
     const result = checkRepo(root);
     assert.equal(result.errors.length, 1);
     assert.equal(result.functions.length, 1);
+  });
+});
+
+describe('checkParams', () => {
+  const string = (name, extra = {}) => ({ name, type: 'string', ...extra });
+
+  test('passes when each required param is declared with no default', () => {
+    assert.deepEqual(checkParams([string('GCS_BUCKET'), string('GCS_PROJECT_ID')], ['GCS_BUCKET', 'GCS_PROJECT_ID']), []);
+  });
+  test('fails naming a required param that is not declared', () => {
+    const errors = checkParams([string('GCS_BUCKET')], ['GCS_BUCKET', 'GCS_PROJECT_ID']);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /GCS_PROJECT_ID is not declared/);
+  });
+  test('fails naming a required param that has a default', () => {
+    const errors = checkParams([string('GATEWAY_URL', { default: 'https://gateway.test' })], ['GATEWAY_URL']);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /GATEWAY_URL has a default/);
+  });
+  test('fails on an optional param that defaults to a production value', () => {
+    const errors = checkParams([string('OTHER_BUCKET', { default: 'htbase-archives-standard' })], []);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /OTHER_BUCKET defaults to the production value htbase-archives-standard/);
+  });
+  test('allows an optional param with a harmless default', () => {
+    assert.deepEqual(checkParams([{ name: 'BACKFILL_BATCH_SIZE', type: 'int', default: 12 }], []), []);
+  });
+  test('names the four deployed functions', () => {
+    assert.deepEqual(Object.keys(REQUIRED_PARAMS).sort(), ['archive-gateway', 'backfill-archiver', 'dashboard-api', 'user-triggers']);
   });
 });
