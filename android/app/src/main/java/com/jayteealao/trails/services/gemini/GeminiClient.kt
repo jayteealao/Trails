@@ -10,6 +10,9 @@ import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.remoteconfig.FirebaseRemoteConfig
+import com.jayteealao.trails.di.DEFAULT_GEMINI_MODEL_NAME
+import com.jayteealao.trails.di.GEMINI_MODEL_NAME_KEY
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
@@ -21,7 +24,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class GeminiClient @Inject constructor() {
+class GeminiClient @Inject constructor(
+    private val remoteConfig: FirebaseRemoteConfig,
+) {
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -178,12 +183,20 @@ class GeminiClient @Inject constructor() {
         )
     }
 
+    /**
+     * The Gemini model to call: the Remote Config `model_name` value, trimmed, or the in-app
+     * default when the value is blank. Read at each request, so a newly activated value takes
+     * effect on the next call without a restart.
+     */
+    internal fun modelName(): String =
+        remoteConfig.getString(GEMINI_MODEL_NAME_KEY).trim().ifBlank { DEFAULT_GEMINI_MODEL_NAME }
+
     @OptIn(PublicPreviewAPI::class)
     private suspend fun getGenerativeModel(
         useUrlContext: Boolean,
     ): GenerativeModel = modelMutex.withLock {
-//        Timber.d("getGenerativeModel: Checking cache for useUrlContext=$useUrlContext")
-        val key = ModelKey(useUrlContext, useSchema = false)
+        val name = modelName()
+        val key = ModelKey(name, useUrlContext, useSchema = false)
         cachedModels[key]?.let {
 //            Timber.d("getGenerativeModel: Returning cached model")
             return it
@@ -198,19 +211,14 @@ class GeminiClient @Inject constructor() {
             emptyList()
         }
 
-//        Timber.d("getGenerativeModel: Model name=$MODEL_NAME")
-//        Timber.d("getGenerativeModel: Creating Firebase.ai instance...")
+        Timber.d("Gemini model %s", name)
 
         try {
             val model = Firebase.ai(
                 backend = GenerativeBackend.googleAI()
             ).generativeModel(
-                modelName = MODEL_NAME,
+                modelName = name,
                 generationConfig = generationConfig {
-                    temperature = 0.35f
-                    topK = 32
-                    topP = 0.85f
-//                    maxOutputTokens = 768
                     // responseMimeType cannot be used with tools, so only set it when tools are empty
                     if (!useUrlContext) {
                         responseMimeType = "application/json"
@@ -235,23 +243,21 @@ class GeminiClient @Inject constructor() {
      */
     @OptIn(PublicPreviewAPI::class)
     private suspend fun getStructuredTagSuggestionModel(): GenerativeModel = modelMutex.withLock {
-        val key = ModelKey(useUrlContext = false, useSchema = true)
+        val name = modelName()
+        val key = ModelKey(name, useUrlContext = false, useSchema = true)
         cachedModels[key]?.let {
 //            Timber.d("getStructuredTagSuggestionModel: Returning cached model")
             return it
         }
 
-//        Timber.d("getStructuredTagSuggestionModel: Creating new model with responseSchema")
+        Timber.d("Gemini model %s", name)
 
         try {
             val model = Firebase.ai(
                 backend = GenerativeBackend.googleAI()
             ).generativeModel(
-                modelName = MODEL_NAME,
+                modelName = name,
                 generationConfig = generationConfig {
-                    temperature = 0.35f
-                    topK = 32
-                    topP = 0.85f
                     maxOutputTokens = 30000  // Reduced - we only need a simple JSON array
                     responseMimeType = "application/json"
                     responseSchema = tagSuggestionSchema
@@ -468,10 +474,13 @@ class GeminiClient @Inject constructor() {
         @SerialName("video_urls") val videoUrls: List<String>? = emptyList(),
     )
 
-    private data class ModelKey(val useUrlContext: Boolean, val useSchema: Boolean = false)
+    private data class ModelKey(
+        val modelName: String,
+        val useUrlContext: Boolean,
+        val useSchema: Boolean = false,
+    )
 
     companion object {
-        private const val MODEL_NAME = "gemini-2.5-flash"
         private const val MAX_TAG_SUGGESTIONS = 8
 //        private const val MAX_TAGS_IN_PROMPT = 100  // Limit tags to prevent token overflow
         private val BANNED_LEADS = setOf("the", "this", "these", "those", "that")
