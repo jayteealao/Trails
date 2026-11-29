@@ -182,8 +182,10 @@ pnpm run deploy
 Cloud Function bundles: each function deploys as one esbuild bundle. The
 firebase.json predeploy runs `pnpm run build:deploy` in the function folder,
 which writes `dist-deploy/` with the commit label baked in; `pnpm -r test`
-runs the function test suites. Each function folder needs its `.env` (copy
-`.env.example`).
+runs the function test suites. Each function folder needs its gitignored
+`.env` with the production values. `.env.example` holds emulator and local
+values only (see its header comment), so copy it and replace every value before
+a deploy.
 
 Built workspace packages: the workers import `@warg/shared` from its
 TypeScript source, but the cloud functions and the dashboard functions import
