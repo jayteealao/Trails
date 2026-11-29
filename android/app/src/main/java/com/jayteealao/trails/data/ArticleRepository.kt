@@ -29,6 +29,8 @@ import com.jayteealao.trails.data.archive.WargMetadata
 import com.jayteealao.trails.data.local.database.Article
 import com.jayteealao.trails.data.local.database.ArticleDao
 import com.jayteealao.trails.data.local.database.SavedArticle
+import com.jayteealao.trails.data.local.database.TagRow
+import com.jayteealao.trails.data.local.database.TagVocabularyEntry
 import com.jayteealao.trails.data.models.ArticleItem
 import com.jayteealao.trails.data.search.FtsMatchQuery
 import com.jayteealao.trails.network.ArticleData
@@ -65,9 +67,45 @@ interface ArticleRepository: Syncable {
 
     suspend fun setReadStatus(itemId: String, isRead: Boolean)
 
+    /**
+     * Applies [tag] to the article as a tag of the reader's own (manual), also over a removed
+     * or suggested row, and makes it an approved vocabulary tag. Local first; the sync sends it.
+     */
     suspend fun addTag(itemId: String, tag: String)
 
+    /**
+     * Removes [tag] from the article by writing a tombstone: the row stays as `removed`, and the
+     * sync writes the same state on its Firestore doc, so neither a later pull, a push nor a full
+     * sync brings the tag back, and the backend never re-adds it on that article.
+     */
     suspend fun removeTag(itemId: String, tag: String)
+
+    /**
+     * Turns the backend's suggestion [tag] on the article into an applied tag, keeping its
+     * origin, and approves a proposed (pending) vocabulary tag. Returns the change for [undo],
+     * or null when the article has no suggestion [tag].
+     */
+    suspend fun approveSuggestion(itemId: String, tag: String): TagChange?
+
+    /**
+     * Dismisses the backend's suggestion [tag] on the article with a tombstone, as [removeTag]
+     * does: the backend never suggests it again on that article. Returns the change for
+     * [undo], or null when the article has no suggestion [tag].
+     */
+    suspend fun dismissSuggestion(itemId: String, tag: String): TagChange?
+
+    /**
+     * Takes back an approve or a dismiss: the tag row and, when the change approved a proposed
+     * tag, its vocabulary entry go back to their previous state, as a new change that the sync
+     * sends and that wins over the earlier one.
+     */
+    suspend fun undo(change: TagChange)
+
+    /** Every tag row of the article: applied, suggested and removed, with origin and score. */
+    fun observeTagRows(itemId: String): Flow<List<ArticleTags>>
+
+    /** The reader's tag vocabulary on this phone, approved and pending. */
+    fun observeVocabulary(): Flow<List<TagVocabularyEntry>>
 
     suspend fun archive(itemId: String)
 
@@ -84,6 +122,7 @@ interface ArticleRepository: Syncable {
 
     val isSyncing: Flow<Boolean>
 
+    /** The applied tags of the article. */
     suspend fun getTags(itemId: String): List<String>
 
     fun allTags(): Flow<List<String>>
@@ -209,25 +248,89 @@ class ArticleRepositoryImpl @Inject constructor(
 
     override suspend fun addTag(itemId: String, tag: String) {
         if (tag.isBlank()) return
-        val timestamp = System.currentTimeMillis()
-        articleDao.insertArticleTags(
-            listOf(
-                ArticleTags(
-                    itemId = itemId,
-                    tag = tag,
-                )
-            )
+        val now = System.currentTimeMillis()
+        val existing = articleDao.getTagRow(itemId, tag)
+        if (existing?.state == TagRow.APPLIED) return
+        val row = ArticleTags(
+            itemId = itemId,
+            tag = tag,
+            state = TagRow.APPLIED,
+            origin = TagRow.MANUAL,
+            probability = existing?.probability,
+            updatedAt = changeTime(now, existing?.updatedAt),
+            pendingPush = true,
         )
-        // Update timeUpdated to trigger sync
-        articleDao.updateTimeUpdated(itemId, timestamp)
+        articleDao.applyLocalTagChange(row, approvedVocabulary(tag, now), now)
     }
 
     override suspend fun removeTag(itemId: String, tag: String) {
         if (tag.isBlank()) return
-        articleDao.deleteArticleTag(itemId, tag)
-        // Update timeUpdated to trigger sync
-        articleDao.updateTimeUpdated(itemId, System.currentTimeMillis())
+        val existing = articleDao.getTagRow(itemId, tag) ?: return
+        if (existing.state == TagRow.REMOVED) return
+        val now = System.currentTimeMillis()
+        articleDao.applyLocalTagChange(existing.tombstone(now), null, now)
     }
+
+    override suspend fun approveSuggestion(itemId: String, tag: String): TagChange? {
+        val existing = articleDao.getTagRow(itemId, tag)?.takeIf { it.state == TagRow.SUGGESTED } ?: return null
+        val now = System.currentTimeMillis()
+        val vocabularyBefore = articleDao.getVocabularyEntry(tag)
+        val row = existing.copy(state = TagRow.APPLIED, updatedAt = changeTime(now, existing.updatedAt), pendingPush = true)
+        articleDao.applyLocalTagChange(row, approvedVocabulary(tag, now), now)
+        return TagChange(
+            itemId = itemId,
+            tag = tag,
+            previousState = existing.state,
+            previousVocabularyState = vocabularyBefore?.state?.takeIf { it != TagRow.APPROVED },
+        )
+    }
+
+    override suspend fun dismissSuggestion(itemId: String, tag: String): TagChange? {
+        val existing = articleDao.getTagRow(itemId, tag)?.takeIf { it.state == TagRow.SUGGESTED } ?: return null
+        val now = System.currentTimeMillis()
+        articleDao.applyLocalTagChange(existing.tombstone(now), null, now)
+        return TagChange(itemId, tag, previousState = existing.state, previousVocabularyState = null)
+    }
+
+    override suspend fun undo(change: TagChange) {
+        val existing = articleDao.getTagRow(change.itemId, change.tag) ?: return
+        val now = System.currentTimeMillis()
+        val row = existing.copy(
+            state = change.previousState,
+            updatedAt = changeTime(now, existing.updatedAt),
+            pendingPush = true,
+        )
+        val vocabulary = change.previousVocabularyState?.let { previous ->
+            articleDao.getVocabularyEntry(change.tag)
+                ?.takeIf { it.state != previous }
+                ?.let { it.copy(state = previous, updatedAt = changeTime(now, it.updatedAt), pendingPush = true) }
+        }
+        articleDao.applyLocalTagChange(row, vocabulary, now)
+    }
+
+    override fun observeTagRows(itemId: String): Flow<List<ArticleTags>> = articleDao.observeTagRows(itemId)
+
+    override fun observeVocabulary(): Flow<List<TagVocabularyEntry>> = articleDao.observeVocabulary()
+
+    /**
+     * The vocabulary change that applying [tag] makes: a new approved entry of the reader's,
+     * or a proposed (pending) entry approved; null when [tag] is approved already.
+     */
+    private suspend fun approvedVocabulary(tag: String, now: Long): TagVocabularyEntry? {
+        val entry = articleDao.getVocabularyEntry(tag)
+        return when {
+            entry == null -> TagVocabularyEntry(tag, TagRow.APPROVED, TagRow.MANUAL, now, now, pendingPush = true)
+            entry.state == TagRow.APPROVED -> null
+            else -> entry.copy(state = TagRow.APPROVED, updatedAt = changeTime(now, entry.updatedAt), pendingPush = true)
+        }
+    }
+
+    /** The tombstone of this row: removed, keeping its origin and score, pending a push. */
+    private fun ArticleTags.tombstone(now: Long): ArticleTags =
+        copy(state = TagRow.REMOVED, updatedAt = changeTime(now, updatedAt), pendingPush = true)
+
+    /** A change time later than the stored one, so the change wins over what it replaces. */
+    private fun changeTime(now: Long, stored: Long?): Long = if (stored == null) now else maxOf(now, stored + 1)
 
     override suspend fun archive(itemId: String) {
         articleDao.updateArchived(itemId, System.currentTimeMillis())
