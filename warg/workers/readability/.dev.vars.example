@@ -1,0 +1,4 @@
+# Copy to .dev.vars for cf dev.
+# Production values are Worker secrets in Cloudflare (pnpm exec cf workers secrets update <NAME> --worker readability); never put one in this file.
+# Only the names in secrets.required of wrangler.jsonc are read from .dev.vars.
+INTERNAL_API_KEY=replace-me
