@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
-import { getBackfillUserId, statusKeyMatches } from '../secrets.js';
+import { declaredParams } from 'firebase-functions/params';
+import { getBackfillUserId, getGatewayUrl, statusKeyMatches } from '../secrets.js';
 import { backfillArchiver, backfillStatus } from '../index.js';
 
 // Each test sets the environment after the modules above were imported, so a
 // value read at module load would make it fail.
-const NAMES = ['BACKFILL_STATUS_KEY', 'INTERNAL_API_KEY', 'KEY_ROTATION_DUAL_ACCEPT', 'BACKFILL_USER_ID'];
+const NAMES = ['BACKFILL_STATUS_KEY', 'INTERNAL_API_KEY', 'KEY_ROTATION_DUAL_ACCEPT', 'BACKFILL_USER_ID', 'GATEWAY_URL'];
 
 function withEnv(values: Record<string, string>, fn: () => Promise<void> | void) {
   return async () => {
@@ -89,4 +90,22 @@ test('each function declares only the key it uses', () => {
   assert.ok(!keys(backfillArchiver).includes('INTERNAL_API_KEY'));
   assert.ok(!keys(backfillArchiver).includes('BACKFILL_STATUS_KEY'));
   assert.deepEqual(keys(backfillStatus), ['BACKFILL_STATUS_KEY']);
+});
+
+test('getGatewayUrl throws an error that names GATEWAY_URL when it is unset', withEnv({}, () => {
+  assert.throws(() => getGatewayUrl(), /GATEWAY_URL is not configured/);
+}));
+
+test('getGatewayUrl throws an error that names GATEWAY_URL when it is empty', withEnv({ GATEWAY_URL: '' }, () => {
+  assert.throws(() => getGatewayUrl(), /GATEWAY_URL is not configured/);
+}));
+
+test('getGatewayUrl returns the value set after import', withEnv({ GATEWAY_URL: 'https://gateway.test' }, () => {
+  assert.equal(getGatewayUrl(), 'https://gateway.test');
+}));
+
+test('GATEWAY_URL is declared as a deploy param with no default', () => {
+  const param = declaredParams.find((p) => p.name === 'GATEWAY_URL');
+  assert.ok(param, 'GATEWAY_URL is declared');
+  assert.equal('default' in param.options, false);
 });
