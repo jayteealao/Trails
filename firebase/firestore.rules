@@ -12,6 +12,31 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Tag contract (shared-types/TagSchema.md; the drift check reads these
+    // names). The fields a tag doc may hold: the contract fields plus the
+    // legacy Pocket fields today's app still writes.
+    function tagDocFields() {
+      return ['itemId', 'tag', 'state', 'origin', 'probability', 'updatedAt', 'sortId', 'type'];
+    }
+
+    function isTagState(v) {
+      return v in ['applied', 'suggested', 'removed'];
+    }
+
+    // The fields a tag vocabulary doc may hold.
+    function vocabularyFields() {
+      return ['name', 'state', 'description', 'origin', 'createdAt', 'updatedAt'];
+    }
+
+    function isVocabularyState(v) {
+      return v in ['approved', 'pending'];
+    }
+
+    // True when the field is absent or an integer (epoch milliseconds).
+    function isOptionalInt(data, field) {
+      return !(field in data) || data[field] is int;
+    }
+
     // End of the grace period for app-written article markers. Until this
     // instant the rules accept an app-written marker only when its key equals
     // the server-written canonicalId of the article it names; after it every
@@ -85,9 +110,36 @@ service cloud.firestore {
         allow update: if isOwner(userId)
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['canonicalId']);
 
-        // Tags subcollection for each article
+        // Tags of the article, one doc per tag: {itemId}_{tag}. The contract is
+        // shared-types/TagSchema.md. The owner writes only the contract fields,
+        // never probability, and origin only as 'manual'; a removal is the same
+        // doc with state 'removed' (a tombstone that keeps origin and
+        // probability). The server (Admin SDK) writes every field. Today's app
+        // shape {itemId, tag, sortId: null, type: null} stays accepted.
         match /tags/{tagId} {
-          allow read, write: if isOwner(userId);
+          allow read, delete: if isOwner(userId);
+          allow create: if isOwner(userId)
+            && request.resource.data.keys().hasOnly(tagDocFields())
+            && request.resource.data.tag is string
+            && !('probability' in request.resource.data)
+            && request.resource.data.get('origin', 'manual') == 'manual'
+            && isTagState(request.resource.data.get('state', 'applied'))
+            && isOptionalInt(request.resource.data, 'updatedAt');
+          allow update: if isOwner(userId)
+            && request.resource.data.keys().hasOnly(tagDocFields())
+            && request.resource.data.tag is string
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['probability'])
+            && (request.resource.data.get('origin', 'manual') == resource.data.get('origin', 'manual')
+              || request.resource.data.get('origin', 'manual') == 'manual')
+            && isTagState(request.resource.data.get('state', 'applied'))
+            && isOptionalInt(request.resource.data, 'updatedAt');
+        }
+
+        // Tagging status of the article (tagging/status): written only by the
+        // server, read by the owner.
+        match /tagging/{statusId} {
+          allow read: if isOwner(userId);
+          allow write: if false;
         }
 
         // Images subcollection for each article
@@ -127,6 +179,27 @@ service cloud.firestore {
         match /domain_metadata/{metadataId} {
           allow read, write: if isOwner(userId);
         }
+      }
+
+      // Tag vocabulary: one doc per tag the user has (approved) or the server
+      // proposed (pending), keyed by the tag name. The owner may approve a
+      // pending tag but never writes its description, and writes origin only
+      // as 'manual'.
+      match /tagVocabulary/{tagId} {
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && request.resource.data.keys().hasOnly(vocabularyFields())
+          && request.resource.data.get('name', '') == tagId
+          && isVocabularyState(request.resource.data.get('state', ''))
+          && request.resource.data.get('origin', 'manual') == 'manual'
+          && !('description' in request.resource.data);
+        allow update: if isOwner(userId)
+          && request.resource.data.keys().hasOnly(vocabularyFields())
+          && request.resource.data.get('name', '') == tagId
+          && isVocabularyState(request.resource.data.get('state', ''))
+          && (request.resource.data.get('origin', 'manual') == resource.data.get('origin', 'manual')
+            || request.resource.data.get('origin', 'manual') == 'manual')
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['description']);
       }
 
       // User settings subcollection
