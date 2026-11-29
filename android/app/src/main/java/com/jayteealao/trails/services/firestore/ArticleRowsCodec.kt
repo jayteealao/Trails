@@ -1,5 +1,7 @@
 package com.jayteealao.trails.services.firestore
 
+import com.jayteealao.trails.data.local.database.TagRow
+import com.jayteealao.trails.data.local.database.TagVocabularyEntry
 import com.jayteealao.trails.network.ArticleAuthors
 import com.jayteealao.trails.network.ArticleImages
 import com.jayteealao.trails.network.ArticleTags
@@ -127,15 +129,86 @@ internal fun videoFromFirestore(docId: String, data: Map<String, Any?>, itemId: 
 }
 
 /**
- * Read a tag from a stored tag doc (written from [ArticleTags] by the object mapper, so
- * its fields are itemId, tag, sortId and type). The object mapper cannot read it back:
- * [ArticleTags] has no no-argument constructor. The parent article id [itemId] wins over a
- * stored one. Returns null when the doc has no usable `tag`.
+ * Read a tag row from a stored tag doc, per the tag contract ([TagWire]). A doc with no
+ * state is applied and one with no origin is manual (the docs older app versions wrote, with
+ * only itemId, tag, sortId and type); a doc with no time reads as 0. The parent article id
+ * [itemId] wins over a stored one. Returns null when the doc has no usable `tag`, or a state
+ * the app does not know, so an unknown state never becomes an applied tag. The row read is
+ * not pending a push.
  */
 internal fun tagFromFirestore(data: Map<String, Any?>, itemId: String): ArticleTags? {
-    val tag = (data["tag"] as? String)?.takeIf { it.isNotBlank() } ?: return null
-    return ArticleTags(itemId = itemId, tag = tag)
+    val tag = (data[TagWire.TAG] as? String)?.takeIf { it.isNotBlank() } ?: return null
+    val state = when (val stored = data[TagWire.STATE]) {
+        null -> TagRow.APPLIED
+        is String -> stored.takeIf { it in TagRow.STATES } ?: return null
+        else -> return null
+    }
+    return ArticleTags(
+        itemId = itemId,
+        tag = tag,
+        state = state,
+        origin = (data[TagWire.ORIGIN] as? String)?.takeIf { it.isNotBlank() } ?: TagRow.MANUAL,
+        probability = (data[TagWire.PROBABILITY] as? Number)?.toDouble(),
+        updatedAt = (data[TagWire.UPDATED_AT] as? Number)?.toLong() ?: 0L,
+    )
 }
+
+/**
+ * The fields the app writes on a tag doc, merged into the stored doc: the id, the tag, the
+ * state and the time. The app never writes the backend's probability, and writes the origin
+ * only when it is manual, so a merge keeps the backend's origin and score (a tombstone of an
+ * auto tag stays auto, with its score) and every write fits the tag rules. The push mark and
+ * the legacy sortId and type are never written.
+ */
+internal fun ArticleTags.toFirestoreFields(): Map<String, Any?> = buildMap {
+    put(TagWire.ITEM_ID, itemId)
+    put(TagWire.TAG, tag)
+    put(TagWire.STATE, state)
+    put(TagWire.UPDATED_AT, updatedAt)
+    if (origin == TagWire.ORIGIN_MANUAL) put(TagWire.ORIGIN, origin)
+}
+
+/**
+ * Read a vocabulary entry from its doc (`users/{uid}/tagVocabulary/{name}`). The name
+ * defaults to the doc id. Returns null for a state other than approved or pending. The hidden
+ * description is not read. The entry read is not pending a push.
+ */
+internal fun vocabularyFromFirestore(docId: String, data: Map<String, Any?>): TagVocabularyEntry? {
+    val state = (data[TagWire.Vocabulary.STATE] as? String)?.takeIf { it in TagRow.VOCABULARY_STATES } ?: return null
+    val name = (data[TagWire.Vocabulary.NAME] as? String)?.takeIf { it.isNotBlank() } ?: docId
+    return TagVocabularyEntry(
+        name = name,
+        state = state,
+        origin = (data[TagWire.Vocabulary.ORIGIN] as? String)?.takeIf { it.isNotBlank() } ?: TagRow.MANUAL,
+        createdAt = (data[TagWire.Vocabulary.CREATED_AT] as? Number)?.toLong() ?: 0L,
+        updatedAt = (data[TagWire.Vocabulary.UPDATED_AT] as? Number)?.toLong() ?: 0L,
+    )
+}
+
+/**
+ * The fields the app writes on a vocabulary doc, merged into the stored doc: the name, the
+ * state and the time, and the origin and creation time only for an entry the reader made
+ * (manual), so the backend's origin of a proposed tag stays. Never the description.
+ */
+internal fun TagVocabularyEntry.toFirestoreFields(): Map<String, Any?> = buildMap {
+    put(TagWire.Vocabulary.NAME, name)
+    put(TagWire.Vocabulary.STATE, state)
+    put(TagWire.Vocabulary.UPDATED_AT, updatedAt)
+    if (origin == TagWire.ORIGIN_MANUAL) {
+        put(TagWire.Vocabulary.ORIGIN, origin)
+        put(TagWire.Vocabulary.CREATED_AT, createdAt)
+    }
+}
+
+/**
+ * Whether [id] can be a Firestore doc id as it is: not empty, no `/`, not `.` or `..`, not
+ * `__…__`, and at most 1500 bytes. A vocabulary doc id is the tag name itself, so a name that
+ * fails this is not pushed.
+ */
+internal fun isWritableDocId(id: String): Boolean =
+    id.isNotEmpty() && '/' !in id && id != "." && id != ".." &&
+        !(id.length >= 4 && id.startsWith("__") && id.endsWith("__")) &&
+        id.toByteArray(Charsets.UTF_8).size <= 1500
 
 /** Group rows by article id; articles without rows are absent. */
 internal fun groupRows(
