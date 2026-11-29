@@ -9,8 +9,7 @@ import {
 import type { FinalizeErrorResponse, FinalizeRequest, FinalizeResponse } from './types.js';
 import { KIND_TO_ARCHIVE_KEY } from './types.js';
 import { logEvent } from './logging.js';
-
-const GCS_BUCKET = process.env['GCS_BUCKET'] ?? 'htbase-archives-standard';
+import { gcsBucket } from './config.js';
 
 /**
  * Handler for POST /finalize.
@@ -44,6 +43,8 @@ export async function handleFinalize(
     }
 
     const { request_id, firestore_doc_id, uploaded } = body;
+    // Read per request, before any Firestore write: a missing value answers 500 naming it.
+    const bucketName = gcsBucket();
     console.log(`[finalize] Processing ${uploaded.length} uploaded artifacts for ${request_id}`);
 
     const db = getFirestore();
@@ -61,8 +62,8 @@ export async function handleFinalize(
 
       updates[archiveKey] = {
         status: 'success',
-        gcs_path: `gs://${GCS_BUCKET}/${artifact.gcs_path}`,
-        gcs_bucket: GCS_BUCKET,
+        gcs_path: `gs://${bucketName}/${artifact.gcs_path}`,
+        gcs_bucket: bucketName,
         compressed_size: artifact.compressed_size,
         compression_ratio: artifact.compression_ratio,
         created_at: new Date().toISOString(),
