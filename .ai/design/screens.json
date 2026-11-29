@@ -32,6 +32,13 @@
           "version": "v1",
           "at": "2026-11-07T21:39:47Z",
           "workflow": "archive-tagging"
+        },
+        {
+          "commit": "863a99f69d0a1e8244330287ee011082a4c692dd",
+          "version": "v2",
+          "at": "2026-11-29T23:51:32Z",
+          "answeredAt": "2026-11-29T23:46:13.101Z",
+          "workflow": "archive-tagging"
         }
       ]
     },
@@ -53,6 +60,13 @@
           "commit": "b487e9e7fe3c057740a5e21947c9d8cef1833b22",
           "version": "v1",
           "at": "2026-11-07T21:39:47Z",
+          "workflow": "archive-tagging"
+        },
+        {
+          "commit": "863a99f69d0a1e8244330287ee011082a4c692dd",
+          "version": "v2",
+          "at": "2026-11-29T23:51:32Z",
+          "answeredAt": "2026-11-29T23:46:13.101Z",
           "workflow": "archive-tagging"
         }
       ]
@@ -76,6 +90,13 @@
           "version": "v1",
           "at": "2026-11-07T21:39:47Z",
           "workflow": "archive-tagging"
+        },
+        {
+          "commit": "863a99f69d0a1e8244330287ee011082a4c692dd",
+          "version": "v2",
+          "at": "2026-11-29T23:51:32Z",
+          "answeredAt": "2026-11-29T23:46:13.101Z",
+          "workflow": "archive-tagging"
         }
       ]
     },
@@ -97,6 +118,13 @@
           "commit": "b487e9e7fe3c057740a5e21947c9d8cef1833b22",
           "version": "v1",
           "at": "2026-11-07T21:39:47Z",
+          "workflow": "archive-tagging"
+        },
+        {
+          "commit": "863a99f69d0a1e8244330287ee011082a4c692dd",
+          "version": "v2",
+          "at": "2026-11-29T23:51:32Z",
+          "answeredAt": "2026-11-29T23:46:13.101Z",
           "workflow": "archive-tagging"
         }
       ]
