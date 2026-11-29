@@ -1,3 +1,5 @@
+# Copy to .dev.vars for cf dev.
+# Production values are Worker secrets in Cloudflare (pnpm exec cf workers secrets update <NAME> --worker gateway); never put one in this file.
 INTERNAL_API_KEY=your-internal-api-key
 PUBLIC_API_KEY=your-public-api-key
 HEALTH_ALERT_FROM=alerts@your-domain.example
