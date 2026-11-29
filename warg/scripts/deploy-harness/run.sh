@@ -1010,6 +1010,28 @@ scenario_fn_gcs_param_missing() {
   finish
 }
 
+# A value copied from .env.example (an emulator value) is refused by name.
+scenario_fn_param_local_value() {
+  local spec fn key edit case before i
+  start fn-param-local-value
+  LABEL="$SHA-dirty"
+  for spec in "archive-gateway GCS_BUCKET demo-trails-archives" "user-triggers GATEWAY_URL http://127.0.0.1:8787" "dashboard-api GCS_PROJECT_ID demo-trails"; do
+    read -r fn key edit <<<"$spec"
+    case="fn-param-local-value-$fn-$key"
+    before="${#ERRORS[@]}"
+    sed -i "s|^${key}=.*|${key}=${edit}|" "$FIX/cloud-functions/$fn/.env"
+    run_deploy "$case" -- --with-functions --skip-checks --allow-dirty
+    git -C "$FIX" checkout -q -- "cloud-functions/$fn/.env"
+    expect_rc 3
+    expect_row "function:$fn" failed "cloud-functions/$fn/.env sets $key to a local emulator value; set the production value \(deploy configuration\)"
+    expect_calls 0 '^firebase deploy'
+    for ((i = before; i < ${#ERRORS[@]}; i++)); do ERRORS[i]="$case: ${ERRORS[i]}"; done
+  done
+  LABEL="$SHA"
+  NAME="fn-param-local-value"
+  finish
+}
+
 scenario_fn_gateway_url_missing() {
   start fn-gateway-url-missing
   LABEL="$SHA-dirty"
@@ -1326,7 +1348,7 @@ ALL=(full-success secrets-list-fails secret-missing secret-missing-last-worker r
   functions-only functions-only-usage rules-only rules-only-usage dual-accept-unset secret-in-env
   rules-first-stamp rules-reused-stamp rules-released-zero rules-hash-mismatch rules-storage-drift
   rules-placeholder-missing rules-gcloud-unauth rules-release-unit
-  fn-secret-missing fn-secret-disabled fn-param-missing fn-gcs-param-missing fn-gateway-url-missing fn-public-invoker
+  fn-secret-missing fn-secret-disabled fn-param-missing fn-gcs-param-missing fn-gateway-url-missing fn-param-local-value fn-public-invoker
   invoker-table-sync function-configs-no-rules
   link-check-plans-change link-check-not-production-dry-run link-check-missing-report link-check-skipped
   link-check-rules-only rules-gate-marker-removals rules-gate-missing-report rules-gate-not-production

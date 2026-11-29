@@ -205,7 +205,9 @@ gateway worker's base URL), that `archive-gateway/.env` and
 `dashboard-api/.env` both set `GCS_BUCKET` and `GCS_PROJECT_ID` (the
 production bucket and its Google Cloud project), that `dashboard-api/.env` sets
 `DASHBOARD_USER_ID`, and that `backfill-archiver/.env` sets `BACKFILL_USER_ID` and `BACKFILL_PASS_LABEL`. A
-miss stops the run with exit 3 naming each missing name (never a value) and
+miss, or a value left from an `.env.example` (a `localhost` or `127.0.0.1`
+URL, a `demo-` bucket or project), stops the run with exit 3 naming each
+such name (never a value) and
 the `gcloud secrets create` command that adds it, so firebase-tools never
 prompts mid-deploy. The function deploy runs with `--non-interactive`.
 
