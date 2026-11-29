@@ -26,8 +26,11 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import com.google.firebase.Firebase
+import com.google.firebase.appcheck.appCheck
 import com.google.firebase.auth.FirebaseAuth
 import com.jayteealao.trails.common.FirestoreLogTree
+import com.jayteealao.trails.common.appCheckProviderFactory
 import com.jayteealao.trails.data.local.LocalFolders
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
 import dagger.hilt.android.HiltAndroidApp
@@ -60,6 +63,9 @@ class Trails @Inject constructor() : Application(), Configuration.Provider, Sing
 
 
     override fun onCreate() {
+        // App Check goes in before any Firebase request: Firebase AI Logic refuses calls
+        // that carry no App Check token.
+        Firebase.appCheck.installAppCheckProviderFactory(appCheckProviderFactory())
         super.onCreate()
 //        Sync.initialize(context = this)
         plantLogTrees(BuildConfig.DEBUG) { firestoreLogTreeProvider.get() }
