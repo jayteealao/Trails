@@ -86,7 +86,8 @@ it on the Warg side appears in the second parent.
 
 ## Authoring guidance
 
-Stack-specific Claude / agent guidance lives next to the code:
+Claude / agent guidance:
 
-- [`android/AGENT.MD`](./android/AGENT.MD) — Android conventions
+- [`AGENTS.md`](./AGENTS.md) — repo-wide agent guidance (`CLAUDE.md` imports it)
+- [`android/README.md`](./android/README.md) — Android build, test and conventions
 - [`warg/CLAUDE.md`](./warg/CLAUDE.md) — TypeScript / Cloudflare Workers conventions
