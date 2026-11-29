@@ -1,6 +1,6 @@
 // Checks each cloud function's deploy folder the way Cloud Build will use it.
 //
-//   node scripts/check-function-bundle.mjs [functionDir...]
+//   node scripts/check-function-bundle.mjs [--params-only] [functionDir...]
 //
 // With no argument it checks every cloud-functions/* folder whose firebase.json
 // deploys from dist-deploy. Per function: the generated package.json pins
@@ -8,8 +8,11 @@
 // specifier); dist-deploy holds only the bundle, its map and the manifest; the
 // bundle imports nothing undeclared; firebase-tools can package the folder;
 // npm resolves the manifest (as Cloud Build does) to a tree where express is
-// 4.22.2 or later and every workspace override holds; and importing the
-// bundle logs its commit SHA exactly once. Exits 1 on any failure.
+// 4.22.2 or later and every workspace override holds; importing the bundle
+// logs its commit SHA exactly once; and the params the bundle declares (what
+// deploy discovery reads) include each required one with no default, and none
+// defaults to a production bucket, project or gateway URL. --params-only runs
+// the folder and params checks alone. Exits 1 on any failure.
 import { execFileSync, execSync } from 'node:child_process';
 import { builtinModules, createRequire } from 'node:module';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -31,6 +34,35 @@ const LOCAL_SPEC = /^(workspace|file|link):/;
 const BANNER = /^globalThis\.GIT_SHA = "([^"]*)";.*"function bundle loaded"/;
 
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
+
+// The deploy params each function must declare with no default, so a deploy
+// without a value fails and names the param.
+export const REQUIRED_PARAMS = {
+  'archive-gateway': ['GATEWAY_URL', 'GCS_BUCKET', 'GCS_PROJECT_ID'],
+  'dashboard-api': ['GCS_BUCKET', 'GCS_PROJECT_ID'],
+  'user-triggers': ['GATEWAY_URL'],
+  'backfill-archiver': ['GATEWAY_URL']
+};
+// Production values that no declared param may fall back to.
+const PRODUCTION_VALUES = ['htbase-archives-standard', 'trails-414917', 'trails-e428e', 'gateway.jayteealao.workers.dev'];
+
+// The declared param specs (each { name, default? }) against the required names.
+export function checkParams(specs, required) {
+  const errors = [];
+  const byName = new Map(specs.map((spec) => [spec.name, spec]));
+  for (const name of required) {
+    const spec = byName.get(name);
+    if (!spec) errors.push(`param ${name} is not declared`);
+    else if ('default' in spec) errors.push(`param ${name} has a default (${JSON.stringify(spec.default)}); it must have none`);
+  }
+  for (const spec of specs) {
+    if (!('default' in spec)) continue;
+    const value = JSON.stringify(spec.default);
+    const hit = PRODUCTION_VALUES.find((prod) => value.includes(prod));
+    if (hit) errors.push(`param ${spec.name} defaults to the production value ${hit}`);
+  }
+  return errors;
+}
 
 // The generated package.json against the function's own package.json.
 export function checkManifest(pkg, sourcePkg) {
@@ -165,6 +197,41 @@ async function checkPackaging(dir) {
   }
 }
 
+// Imports the built bundle in a child process and reads the params it declared,
+// from the same global list the SDK's deploy discovery reads.
+const PARAMS_SCRIPT = `
+await import('./dist-deploy/index.js');
+const specs = new Map();
+for (const sym of Object.getOwnPropertySymbols(globalThis)) {
+  if (!String(sym.description).startsWith('firebase-functions:params:declaredParams')) continue;
+  const list = globalThis[sym];
+  if (!Array.isArray(list)) continue;
+  for (const p of list) if (typeof p?.toSpec === 'function') specs.set(p.name, p.toSpec());
+}
+console.log('FUNCTION_PARAMS ' + JSON.stringify([...specs.values()]));
+process.exit(0);
+`;
+
+export function declaredParams(dir) {
+  const stdout = execFileSync(process.execPath, ['--input-type=module', '-e', PARAMS_SCRIPT], {
+    cwd: dir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 120_000
+  });
+  const line = stdout.split('\n').find((l) => l.startsWith('FUNCTION_PARAMS '));
+  if (!line) throw new Error('importing the bundle printed no FUNCTION_PARAMS line');
+  return JSON.parse(line.slice('FUNCTION_PARAMS '.length));
+}
+
+function checkDeclaredParams(dir, label) {
+  try {
+    return checkParams(declaredParams(dir), REQUIRED_PARAMS[label] ?? []);
+  } catch (err) {
+    return [`reading the declared params failed: ${String(err.stderr || err.message).trim()}`];
+  }
+}
+
 // Resolves the manifest with npm in a temp folder, checks the tree, and imports the bundle.
 function checkResolvedTree(dir, sha, overrides) {
   const errors = [];
@@ -194,7 +261,9 @@ function checkResolvedTree(dir, sha, overrides) {
   return errors;
 }
 
-async function main(args) {
+async function main(argv) {
+  const paramsOnly = argv.includes('--params-only');
+  const args = argv.filter((arg) => arg !== '--params-only');
   const overrides = json(join(workspaceRoot, 'package.json')).pnpm?.overrides ?? {};
   const repo = checkRepo(workspaceRoot);
   let failed = report('repository', repo.errors);
@@ -205,6 +274,8 @@ async function main(args) {
     const folder = checkFolder(dir);
     failed = report(`${label} folder`, folder.errors) || failed;
     if (folder.errors.length) continue;
+    failed = report(`${label} params`, checkDeclaredParams(dir, label)) || failed;
+    if (paramsOnly) continue;
     const manifest = json(join(dir, 'dist-deploy', 'package.json'));
     failed = report(`${label} manifest`, checkManifest(manifest, json(join(dir, 'package.json')))) || failed;
     failed = report(`${label} packaging`, await checkPackaging(dir)) || failed;
