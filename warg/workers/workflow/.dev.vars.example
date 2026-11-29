@@ -1,2 +1,4 @@
+# Copy to .dev.vars for cf dev.
+# Production values are Worker secrets in Cloudflare (pnpm exec cf workers secrets update <NAME> --worker workflow); never put one in this file.
 INTERNAL_API_KEY=your-internal-api-key
 MOCK_PIPELINE=false

@@ -1,4 +1,5 @@
 # Copy this file to .dev.vars and fill in your values
+# Production values are Worker secrets in Cloudflare (pnpm exec cf workers secrets update <NAME> --worker warg-dashboard); never put one in this file.
 # For local development of the dashboard Worker (pnpm --filter warg-dashboard dev).
 # BACKFILL_STATUS_URL and DASHBOARD_API_URL come from wrangler.jsonc; LOGGER
 # and GATEWAY are service bindings, reached through the local dev registry
