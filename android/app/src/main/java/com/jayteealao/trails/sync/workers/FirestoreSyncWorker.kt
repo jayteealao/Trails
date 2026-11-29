@@ -61,7 +61,10 @@ class FirestoreSyncWorker @AssistedInject constructor(
             //   (deleted rows included) instead of loading all at once
             // - Proper memory management for large datasets
             val result = firestoreSyncManager.pushLocalChanges()
-            if (result.status != SyncRunStatus.NO_USER) applyMissingWargMetadata()
+            if (result.status != SyncRunStatus.NO_USER) {
+                applyMissingWargMetadata()
+                pullTagChanges()
+            }
 
             setProgress(workDataOf(PROGRESS to 100))
 
@@ -76,6 +79,21 @@ class FirestoreSyncWorker @AssistedInject constructor(
         } catch (e: Exception) {
             Timber.e(e, "Firestore sync failed: ${e.message}")
             Result.retry()
+        }
+    }
+
+    /**
+     * Pulls the tags and suggestions the backend wrote for recent articles, so they reach the
+     * phone within one periodic run, without a full sync. Its failure is logged and never
+     * changes the result of the run, which stays the push result.
+     */
+    private suspend fun pullTagChanges() {
+        try {
+            firestoreSyncManager.pullTagChanges()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "tag_pull failed")
         }
     }
 
