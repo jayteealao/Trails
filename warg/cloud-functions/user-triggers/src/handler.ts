@@ -24,9 +24,13 @@ export interface BeginArchive {
  */
 export const RETRY_WINDOW_MS = 60 * 60 * 1000;
 
-/** True while an event of this age should still be retried by throwing. */
-export function withinRetryWindow(eventTimeMs: number | undefined, nowMs: number): boolean {
-  return eventTimeMs !== undefined && Number.isFinite(eventTimeMs) && nowMs - eventTimeMs < RETRY_WINDOW_MS;
+/** True while an event of this age should still be retried by throwing (the save window unless another is given). */
+export function withinRetryWindow(
+  eventTimeMs: number | undefined,
+  nowMs: number,
+  windowMs: number = RETRY_WINDOW_MS
+): boolean {
+  return eventTimeMs !== undefined && Number.isFinite(eventTimeMs) && nowMs - eventTimeMs < windowMs;
 }
 
 /**
