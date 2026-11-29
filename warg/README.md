@@ -583,7 +583,9 @@ responses with status 401.
 ### Article tagging
 
 Two Firestore triggers of `user-triggers` tag a reader's saved article with
-the reader's own tags, scored by the TypeSafe model (Jev):
+the reader's own tags, scored by the TypeSafe model (Jev), and propose a new
+tag with Gemini when none of them fit; a third writes each tag's hidden
+description:
 
 - `onSharedArticleReadable` runs when a shared article's readability archive
   succeeds (`archives.readability.status` turns to `success`). It finds every
@@ -591,6 +593,10 @@ the reader's own tags, scored by the TypeSafe model (Jev):
 - `onUserArticleLinked` runs when a reader's article is linked to a shared
   article (`canonicalId` appears). When that article is already readable, it
   tags this reader; otherwise the first trigger does once the text exists.
+- `onTagVocabularyWritten` runs when an entry of a reader's vocabulary
+  (`users/{uid}/tagVocabulary/{name}`) is written and has no description yet
+  (a tag created, approved or proposed). It builds the description once (see
+  "New tags and descriptions" below).
 
 A run sends the readability text (cut at a word boundary) and one question per
 tag of the reader's vocabulary (`users/{uid}/tagVocabulary`), then writes the
@@ -610,6 +616,37 @@ choice a `tagging_scheduled` line (no article text, title, URL or tag name):
 gcloud logging read 'jsonPayload.event="tagging_run"' --project trails-e428e --limit 5
 ```
 
+#### New tags and descriptions
+
+The tag request also asks Jev whether any of the reader's tags fit the
+article. When it says no, when no tag reaches the suggest bar, or when the
+reader has no tags yet, the run asks Gemini once for one new tag and its
+description. The article goes to Gemini as delimited data, and the reply must
+match a JSON schema checked in code. The proposed name is normalised
+(NFKC, lowercase, trimmed, spaces collapsed) and refused when it is empty, has
+a comma, a slash or a control character, is longer than `TAG_NAME_MAX_CHARS`,
+or is a spelling of a tag the reader already has (on the article or in the
+vocabulary, a removed tag included). Jev then scores the name alone; at or above
+`NEW_TAG_THRESHOLD` the tag is written as a suggestion (`origin: gemini`) and
+joins the vocabulary as `pending`, so it is only ever suggested until the
+reader approves it. Anything else writes nothing new. A Gemini outage fails the
+whole run (`failed` / `gemini_unavailable`, retried like a Jev outage, nothing
+written until the retry succeeds); a refused request is `failed` /
+`gemini_rejected` and is not retried.
+
+A tag's description is built once, when its entry has none, from up to
+`DESCRIPTION_SOURCE_ARTICLES` of that reader's articles that carry the tag
+(their titles, URLs and short excerpts; no other reader's article). It is
+stored on the entry, where the tag's question reads it, and never rebuilt. A
+tag that no article carries yet gets no description. Each Gemini request logs a
+`gemini_call` line and each build a `tag_description_built` line (hashes and
+counts only, no tag name or text).
+
+The description trigger finds the articles with a collection-group query on
+`tags.tag`, which needs its index override of
+`../firebase/firestore.indexes.json`, deployed with the rules like the
+`canonicalId` one.
+
 Settings (`cloud-functions/user-triggers/.env`; each has a default, see
 `.env.example`):
 
@@ -621,16 +658,24 @@ Settings (`cloud-functions/user-triggers/.env`; each has a default, see
 | `TAG_SUGGEST_THRESHOLD` | `0.5` | A tag at or above it, and below the apply bar, is suggested. Must be below the apply bar. |
 | `TAGGING_MAX_TEXT_CHARS` | `60000` | Characters of article text sent per article. |
 | `JEV_API_URL` | `https://api.typesafe.ai` | The model service. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | The Gemini model of new-tag proposals and descriptions. |
+| `GEMINI_API_URL` | `https://generativelanguage.googleapis.com` | The Gemini API. |
+| `NEW_TAG_THRESHOLD` | `0.9` | A proposed tag at or above it is suggested and joins the vocabulary as pending. |
+| `TAG_NAME_MAX_CHARS` | `32` | The longest proposed tag name. |
+| `DESCRIPTION_SOURCE_ARTICLES` | `5` | Articles read to write a tag's description. |
 
 A change of any of them is a `.env` edit and a functions deploy. To stop
 tagging at once, set `TAGGING_ENABLED=false` and deploy the functions.
 
-The key `TYPESAFE_API_KEY` is a Secret Manager secret bound only to the two
-tagging triggers. `deploy.sh` refuses the `user-triggers` deploy until it has
-an enabled version, so set it before the first deploy that carries tagging:
+The keys `TYPESAFE_API_KEY` and `GEMINI_API_KEY` are Secret Manager secrets
+bound only to the tagging triggers (`GEMINI_API_KEY` also to
+`onTagVocabularyWritten`). `deploy.sh` refuses the `user-triggers` deploy until
+each has an enabled version, so set both before the first deploy that carries
+tagging:
 
 ```bash
 firebase functions:secrets:set TYPESAFE_API_KEY --project trails-e428e
+firebase functions:secrets:set GEMINI_API_KEY --project trails-e428e
 ```
 
 The readiness trigger finds the readers with a collection-group query on
@@ -643,11 +688,11 @@ needs read access to it; without it runs record `failed` / `text_unavailable`.
 
 Order of the first rollout, from `warg/`:
 
-1. Set `TYPESAFE_API_KEY` (above).
+1. Set `TYPESAFE_API_KEY` and `GEMINI_API_KEY` (above).
 2. Deploy the functions and the rules, with tagging still off:
    `pnpm run deploy -- --functions-only --with-rules`. Wait until the
-   `canonicalId` index shows as enabled in the Firebase console (Firestore,
-   Indexes, Single field).
+   `canonicalId` and `tag` indexes show as enabled in the Firebase console
+   (Firestore, Indexes, Single field).
 3. Set `TAGGING_ENABLED=true` in `cloud-functions/user-triggers/.env` and run
    `pnpm run deploy -- --functions-only`.
 4. Share one article and read its status doc and tag docs.
