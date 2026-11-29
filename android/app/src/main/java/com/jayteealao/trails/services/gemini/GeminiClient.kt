@@ -15,7 +15,6 @@ import com.jayteealao.trails.di.DEFAULT_GEMINI_MODEL_NAME
 import com.jayteealao.trails.di.GEMINI_MODEL_NAME_KEY
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import timber.log.Timber
@@ -47,6 +46,7 @@ class GeminiClient @Inject constructor(
      * This method does NOT use URL context - it relies on the provided title and description.
      * If an article has no description, call fetchArticleSummary first to generate one.
      */
+    @Deprecated("Tag suggestions now come from the backend; this goes with the tag sheet's Refresh control.")
     suspend fun fetchTagSuggestions(request: TagSuggestionRequest): TagSuggestionResult {
 //        Timber.d("fetchTagSuggestions: Starting for article ${request.articleId}")
 //        Timber.d("fetchTagSuggestions: Title=${request.title}")
@@ -95,7 +95,7 @@ class GeminiClient @Inject constructor(
     /**
      * Fetches a summary for an article by reading its URL content.
      * This method uses URL context tool to read the article, then generates an editorial summary.
-     * The summary can then be saved and used for tag suggestions.
+     * The summary is saved as the article's excerpt when the article has none.
      */
     suspend fun fetchArticleSummary(request: ArticleSummaryRequest): ArticleSummaryResult {
 //        Timber.d("fetchArticleSummary: Starting for article ${request.articleId}")
@@ -132,42 +132,6 @@ class GeminiClient @Inject constructor(
 //            Timber.e("fetchArticleSummary: Error message=${throwable.message}")
             ArticleSummaryResult.Error(
                 message = throwable.message ?: "Failed to fetch article summary",
-                cause = throwable
-            )
-        }
-    }
-
-    suspend fun fetchEditorialContent(request: EditorialContentRequest): EditorialContentResult {
-        val useUrlContext = !request.url.isNullOrBlank()
-
-        return runCatching {
-            val model = getGenerativeModel(useUrlContext)
-
-            val response = model.generateContent(
-                content {
-                    text(buildEditorialContentPrompt(request))
-                }
-            )
-
-            val raw = response.text ?: throw GeminiClientException("Gemini returned an empty response")
-
-            // Strip markdown code fences if present (happens when tools are used)
-            val cleanedJson = cleanJsonResponse(raw)
-
-            val payload = json.decodeFromString<EditorialContentResponse>(cleanedJson)
-            EditorialContentResult.Success(
-                EditorialContent(
-                    summary = payload.summary.orEmpty(),
-                    lede = payload.lede.orEmpty(),
-                    faviconUrl = payload.faviconUrl?.takeUnless { it.isBlank() },
-                    imageUrls = payload.imageUrls?.filterNot { it.isBlank() }?.distinct().orEmpty(),
-                    videoUrls = payload.videoUrls?.filterNot { it.isBlank() }?.distinct().orEmpty()
-                )
-            )
-        }.getOrElse { throwable ->
-            Timber.e(throwable, "Failed to fetch Gemini editorial content")
-            EditorialContentResult.Error(
-                message = throwable.message ?: "Failed to fetch editorial content",
                 cause = throwable
             )
         }
@@ -320,26 +284,6 @@ class GeminiClient @Inject constructor(
         }
     }
 
-    private fun buildEditorialContentPrompt(request: EditorialContentRequest): String {
-        return buildString {
-            appendLine("Use urlcontext to read the provided article when a URL exists before drafting your answer.")
-            appendLine("Article title: ${request.title.trim()}")
-            request.url?.takeIf { it.isNotBlank() }?.let { appendLine("Article URL: $it") }
-            request.description?.takeIf { it.isNotBlank() }?.let { appendLine("Article description: ${it.trim()}") }
-            appendLine()
-            appendLine("Return JSON with the structure:")
-            appendLine("{")
-            appendLine("  \"summary\": editorial paragraph that never begins with The/This/These/Those/That,")
-            appendLine("  \"lede\": concise hook sentence that also avoids starting with definitive determiners,")
-            appendLine("  \"favicon_url\": string|null,")
-            appendLine("  \"image_urls\": [unique image URLs],")
-            appendLine("  \"video_urls\": [unique video URLs]")
-            appendLine("}")
-            appendLine("If a field has no value, return null for single values or an empty array for lists.")
-            appendLine("Ensure the summary reads like it belongs in a magazine blurb and does not start with a definitive article.")
-        }
-    }
-
     private fun filterAndNormalizeTags(tags: List<String>, allowedTags: List<String>): List<String> {
         val normalizedAllowed = allowedTags.associateBy { it.trim().lowercase(Locale.US) }
         return tags
@@ -351,69 +295,7 @@ class GeminiClient @Inject constructor(
             .take(MAX_TAG_SUGGESTIONS)
     }
 
-    /**
-     * Cleans JSON responses that may be wrapped in markdown code fences.
-     * When using tools with Gemini, responses may come as ```json ... ``` instead of pure JSON.
-     */
-    private fun cleanJsonResponse(raw: String): String {
-        val trimmed = raw.trim()
-
-        // Check if wrapped in markdown code fences
-        val jsonCodeFenceRegex = Regex("^```(?:json)?\\s*\\n(.*)\\n```$", RegexOption.DOT_MATCHES_ALL)
-        val match = jsonCodeFenceRegex.find(trimmed)
-
-        return if (match != null) {
-            // Extract content between code fences
-            match.groupValues[1].trim()
-        } else {
-            // Return as-is if no code fences found
-            trimmed
-        }
-    }
-
-//    /**
-//     * This
-//     */
-//    private fun sanitizeEditorialLine(line: String): String {
-//        val trimmed = line.trim()
-//        if (trimmed.isEmpty()) return trimmed
-//
-//        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
-//        if (tokens.isEmpty()) return trimmed
-//
-//        var firstValidIndex = 0
-//        while (firstValidIndex < tokens.size) {
-//            val candidate = tokens[firstValidIndex]
-//            val normalized = candidate
-//                .trimStart(*LEADING_PUNCTUATION)
-//                .lowercase(Locale.US)
-//            if (normalized.isEmpty()) {
-//                firstValidIndex++
-//                continue
-//            }
-//            if (normalized in BANNED_LEADS) {
-//                firstValidIndex++
-//                continue
-//            }
-//            break
-//        }
-//
-//        if (firstValidIndex >= tokens.size) {
-//            return trimmed
-//        }
-//
-//        val remaining = tokens.drop(firstValidIndex).toMutableList()
-//        if (remaining.isEmpty()) return trimmed
-//
-//        remaining[0] = remaining.first().trimStart(*LEADING_PUNCTUATION)
-//        val rebuilt = remaining.joinToString(" ").trim()
-//        if (rebuilt.isEmpty()) return trimmed
-//
-//        return rebuilt.replaceFirstChar { char ->
-//            if (char.isLowerCase()) char.titlecase(Locale.US) else char.toString()
-//        }
-//    }
-
+    @Deprecated("Tag suggestions now come from the backend; this goes with the tag sheet's Refresh control.")
     data class TagSuggestionRequest(
         val articleId: String,
         val title: String,
@@ -428,21 +310,7 @@ class GeminiClient @Inject constructor(
         val url: String,
     )
 
-    data class EditorialContentRequest(
-        val articleId: String,
-        val title: String,
-        val description: String?,
-        val url: String?,
-    )
-
-    data class EditorialContent(
-        val summary: String,
-        val lede: String,
-        val faviconUrl: String?,
-        val imageUrls: List<String>,
-        val videoUrls: List<String>,
-    )
-
+    @Deprecated("Tag suggestions now come from the backend; this goes with the tag sheet's Refresh control.")
     sealed class TagSuggestionResult {
         data class Success(val tags: List<String>) : TagSuggestionResult()
         data class Error(val message: String, val cause: Throwable? = null) : TagSuggestionResult()
@@ -453,25 +321,11 @@ class GeminiClient @Inject constructor(
         data class Error(val message: String, val cause: Throwable? = null) : ArticleSummaryResult()
     }
 
-    sealed class EditorialContentResult {
-        data class Success(val content: EditorialContent) : EditorialContentResult()
-        data class Error(val message: String, val cause: Throwable? = null) : EditorialContentResult()
-    }
-
     class GeminiClientException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
     @Serializable
     private data class TagSuggestionResponse(
         val tags: List<String>? = emptyList(),
-    )
-
-    @Serializable
-    private data class EditorialContentResponse(
-        val summary: String? = null,
-        val lede: String? = null,
-        @SerialName("favicon_url") val faviconUrl: String? = null,
-        @SerialName("image_urls") val imageUrls: List<String>? = emptyList(),
-        @SerialName("video_urls") val videoUrls: List<String>? = emptyList(),
     )
 
     private data class ModelKey(
@@ -483,20 +337,5 @@ class GeminiClient @Inject constructor(
     companion object {
         private const val MAX_TAG_SUGGESTIONS = 8
 //        private const val MAX_TAGS_IN_PROMPT = 100  // Limit tags to prevent token overflow
-        private val BANNED_LEADS = setOf("the", "this", "these", "those", "that")
-        private val LEADING_PUNCTUATION = charArrayOf(
-            '\'',
-            '"',
-            '\u201c', // "
-            '\u201d', // "
-            '\u201e', // „
-            '\u00ab', // «
-            '\u2039', // ‹
-            '\u2018', // '
-            '\u2019', // '
-            '(',
-            '[',
-            '{'
-        )
     }
 }
