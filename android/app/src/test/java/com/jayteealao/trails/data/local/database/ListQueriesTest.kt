@@ -148,4 +148,25 @@ class ListQueriesTest {
         val favourites = dao.getArticlesWithTags().firstPage().filter { it.favorite }.map { it.itemId }
         assertEquals(listOf("a5", "a4"), favourites)
     }
+
+    @Test
+    fun suggestedAndRemovedRows_stayOutOfTagsAndTheTagView_suggestionsHaveTheirOwnColumn() = runTest {
+        seed()
+        dao.upsertTagRows(
+            listOf(
+                ArticleTags("a7", "s", state = TagRow.SUGGESTED, origin = TagRow.GEMINI),
+                ArticleTags("a7", "gone", state = TagRow.REMOVED),
+                ArticleTags("a8", "gone", state = TagRow.REMOVED),
+                ArticleTags("a1", "s", state = TagRow.SUGGESTED, origin = TagRow.GEMINI),
+            )
+        )
+
+        val main = dao.getArticlesWithTags().firstPage().associateBy { it.itemId }
+        assertEquals(emptySet<String>(), main.getValue("a7").tags.toSet())
+        assertEquals(listOf("s"), main.getValue("a7").suggestedTags)
+        assertEquals(setOf("x", "y"), main.getValue("a1").tags.toSet())
+        assertEquals(emptyList<String>(), main.getValue("a8").suggestedTags)
+        assertEquals(emptyList<ArticleItem>(), dao.getArticlesWithTag("s").firstPage())
+        assertEquals(emptyList<ArticleItem>(), dao.getArticlesWithTag("gone").firstPage())
+    }
 }

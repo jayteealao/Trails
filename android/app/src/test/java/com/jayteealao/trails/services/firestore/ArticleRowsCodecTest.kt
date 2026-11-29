@@ -1,5 +1,7 @@
 package com.jayteealao.trails.services.firestore
 
+import com.jayteealao.trails.data.local.database.TagRow
+import com.jayteealao.trails.data.local.database.TagVocabularyEntry
 import com.jayteealao.trails.network.ArticleAuthors
 import com.jayteealao.trails.network.ArticleImages
 import com.jayteealao.trails.network.ArticleTags
@@ -165,5 +167,74 @@ class ArticleRowsCodecTest {
 
         assertEquals(video, videoFromFirestore(rowDocId(video.videoId), video.toFirestoreFields(), "a1"))
         assertNull(videoFromFirestore("x", mapOf("src" to ""), "a1"))
+    }
+
+    @Test
+    fun tag_legacyDocWithoutStateOriginOrTime_readsAsAnAppliedManualTagAtZero() {
+        val tag = tagFromFirestore(mapOf("itemId" to "a1", "tag" to "garden", "sortId" to 2L, "type" to "user"), "a1")!!
+
+        assertEquals(TagRow.APPLIED, tag.state)
+        assertEquals(TagRow.MANUAL, tag.origin)
+        assertEquals(0L, tag.updatedAt)
+        assertNull(tag.probability)
+        assertFalse(tag.pendingPush)
+    }
+
+    @Test
+    fun tag_aStateTheAppDoesNotKnow_isSkipped() {
+        assertNull(tagFromFirestore(mapOf("tag" to "garden", "state" to "pending"), "a1"))
+        assertNull(tagFromFirestore(mapOf("tag" to "garden", "state" to 3L), "a1"))
+    }
+
+    @Test
+    fun tag_readsTheBackendStateOriginScoreAndTime() {
+        val stored = mapOf<String, Any?>(
+            "tag" to "garden", "state" to "suggested", "origin" to "gemini", "probability" to 0.82, "updatedAt" to 1_700L,
+        )
+
+        assertEquals(
+            ArticleTags("a1", "garden", TagRow.SUGGESTED, TagRow.GEMINI, 0.82, 1_700L),
+            tagFromFirestore(stored, "a1"),
+        )
+    }
+
+    @Test
+    fun tag_writtenFields_autoRowHasNoOriginNorScore_manualRowNamesItsOrigin() {
+        val auto = ArticleTags("a1", "garden", TagRow.REMOVED, TagRow.AUTO, 0.82, 1_700L, pendingPush = true)
+        val manual = ArticleTags("a1", "ferns", updatedAt = 1_800L, pendingPush = true)
+
+        assertEquals(
+            mapOf("itemId" to "a1", "tag" to "garden", "state" to "removed", "updatedAt" to 1_700L),
+            auto.toFirestoreFields(),
+        )
+        assertEquals(
+            mapOf("itemId" to "a1", "tag" to "ferns", "state" to "applied", "updatedAt" to 1_800L, "origin" to "manual"),
+            manual.toFirestoreFields(),
+        )
+        for (fields in listOf(auto.toFirestoreFields(), manual.toFirestoreFields())) {
+            for (never in listOf("pendingPush", "sortId", "type", "probability")) assertFalse(never, never in fields)
+        }
+    }
+
+    @Test
+    fun vocabulary_readsTheEntry_andSkipsAnUnknownState() {
+        val stored = mapOf<String, Any?>("state" to "pending", "origin" to "gemini", "description" to "hidden", "updatedAt" to 9L)
+
+        assertEquals(
+            TagVocabularyEntry("garden", TagRow.PENDING, TagRow.GEMINI, 0L, 9L),
+            vocabularyFromFirestore("garden", stored),
+        )
+        assertNull(vocabularyFromFirestore("garden", mapOf("state" to "removed")))
+    }
+
+    @Test
+    fun vocabulary_writtenFields_neverTheDescription_originOnlyWhenManual() {
+        val approved = TagVocabularyEntry("garden", TagRow.APPROVED, TagRow.GEMINI, 5L, 9L, pendingPush = true)
+
+        assertEquals(mapOf("name" to "garden", "state" to "approved", "updatedAt" to 9L), approved.toFirestoreFields())
+        val manual = TagVocabularyEntry("ferns", TagRow.APPROVED, TagRow.MANUAL, 5L, 9L).toFirestoreFields()
+        assertEquals("manual", manual["origin"])
+        assertEquals(5L, manual["createdAt"])
+        assertFalse("description" in manual)
     }
 }

@@ -167,4 +167,32 @@ class DeletedFiltersQueryTest {
         const val RIVER_PATTERN = "\"river\""
         const val DELETED_AT = 1_700_000_000_000
     }
+
+    @Test
+    fun allTags_listsAnApprovedVocabularyTagWithoutArticles_notAPendingOne() = runTest {
+        seedRiverArticles()
+        dao.insertArticleTags(listOf(tag("live-1", "kept"), tag("del-1", "gone")))
+        dao.upsertVocabulary(
+            listOf(
+                TagVocabularyEntry("Approved", TagRow.APPROVED, TagRow.GEMINI, 0, 0),
+                TagVocabularyEntry("proposed", TagRow.PENDING, TagRow.GEMINI, 0, 0),
+            )
+        )
+
+        assertEquals(listOf("Approved", "kept"), dao.getAllTags().first())
+    }
+
+    @Test
+    fun allTags_leavesOutSuggestedAndRemovedRows() = runTest {
+        seedRiverArticles()
+        dao.upsertTagRows(
+            listOf(
+                ArticleTags("live-1", "maybe", state = TagRow.SUGGESTED, origin = TagRow.GEMINI),
+                ArticleTags("live-1", "dropped", state = TagRow.REMOVED),
+                tag("live-1", "kept"),
+            )
+        )
+
+        assertEquals(listOf("kept"), dao.getAllTags().first())
+    }
 }
