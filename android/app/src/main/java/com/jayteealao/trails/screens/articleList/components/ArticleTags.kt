@@ -72,8 +72,8 @@ fun TagSection(
     }
     FlowRow(
         modifier = modifier.wrapContentHeight(),
-        // Each chip keeps a 48 dp touch target in the layout, so rows of 32 dp chips sit apart
-        // without a gap of their own and no two touch targets overlap.
+        // Each chip claims 40 dp of its 48 dp touch target in the layout, so rows of 32 dp chips
+        // sit the design's 8 dp apart without a gap of their own.
         verticalArrangement = Arrangement.spacedBy(0.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

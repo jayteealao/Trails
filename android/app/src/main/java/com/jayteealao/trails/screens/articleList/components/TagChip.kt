@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +65,9 @@ private val TagChipKind.toggles: Boolean
     get() = this is TagChipKind.Selected || this == TagChipKind.Available
 
 private val ChipShape = RoundedCornerShape(8.dp)
+
+/** How much of its 48 dp touch target a chip does not claim in the layout of its row. */
+private val RowTrim = 8.dp
 /**
  * The one tag motion: an approved chip crossfades its fill and outline, and a dismissed chip fades
  * and collapses its width, both over 150 ms with standard easing.
@@ -198,9 +202,21 @@ fun TagChip(
         null
     }
 
-    // The outer box keeps the 48 dp touch target in the layout; the chip inside is drawn at 32 dp,
-    // so the dashed outline and the focus ring follow the drawn chip, not the touch area.
-    Box(modifier.minimumInteractiveComponentSize()) {
+    // The outer box keeps the 48 dp touch target; the chip inside is drawn at 32 dp, so the dashed
+    // outline and the focus ring follow the drawn chip, not the touch area. The box tells the row
+    // it is 8 dp shorter than its target (4 dp off each edge), so wrapped rows of chips sit the
+    // design's 8 dp apart instead of 16; the 48 dp target still receives the touches.
+    Box(
+        modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val trim = minOf(RowTrim.roundToPx(), placeable.height)
+                layout(placeable.width, placeable.height - trim) {
+                    placeable.place(0, -trim / 2)
+                }
+            }
+            .minimumInteractiveComponentSize(),
+    ) {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
             if (kind.toggles) {
                 // The sheet's chips put a tag on or take it off: a toggle, announced with its state.

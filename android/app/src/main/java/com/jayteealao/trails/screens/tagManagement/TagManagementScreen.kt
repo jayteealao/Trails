@@ -314,7 +314,7 @@ private fun Hint(text: String) {
     )
 }
 
-/** Chips that wrap; each keeps its 48 dp touch target, so rows need no gap of their own. */
+/** Chips that wrap; each claims 40 dp of its 48 dp target, so rows sit 8 dp apart with no gap. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TagFlow(content: @Composable () -> Unit) {
