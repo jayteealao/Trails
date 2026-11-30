@@ -118,9 +118,18 @@ class FirestoreBackupService @Inject constructor(
      * Merge [tag] into its tag doc through the tag codec: the app's fields only, so the
      * backend's origin and score stay on the doc, and a removed tag is written as a tombstone
      * (`state: removed`) on the same doc instead of leaving the old doc to come back.
+     *
+     * A tag whose doc id Firestore cannot take (a name with a `/`, for one) stays on the phone
+     * and is left out of the batch, as an unwritable vocabulary name is: building its doc would
+     * throw, and the article and its other changes would then never sync.
      */
     private fun addTagToBatch(batch: WriteBatch, articleRef: DocumentReference, tag: ArticleTags) {
-        val tagRef = articleRef.collection(TagWire.COLLECTION).document(TagWire.docId(tag.itemId, tag.tag))
+        val docId = TagWire.docId(tag.itemId, tag.tag)
+        if (!isWritableDocId(docId)) {
+            Timber.w("tag_push skipped %s: the tag name cannot be a Firestore doc id", tag.itemId)
+            return
+        }
+        val tagRef = articleRef.collection(TagWire.COLLECTION).document(docId)
         batch.set(tagRef, tag.toFirestoreFields(), SetOptions.merge())
     }
 

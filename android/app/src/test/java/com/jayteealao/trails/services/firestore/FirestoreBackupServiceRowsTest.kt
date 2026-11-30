@@ -73,6 +73,16 @@ class FirestoreBackupServiceRowsTest {
     }
 
     @Test
+    fun aTagThatCannotBeADocId_staysOutOfTheBatch_andTheArticleStillSyncs() = runTest {
+        val tags = listOf(ArticleTags(itemId = "a1", tag = "ai/ml"), ArticleTags(itemId = "a1", tag = "t"))
+
+        val result = service.backupArticlesPaginated(listOf(article("a1")), mapOf("a1" to tags))
+
+        assertEquals(Result.success(1), result)
+        assertEquals(listOf(listOf("$articles/a1", "$articles/a1/tags/a1_t")), fake.commits)
+    }
+
+    @Test
     fun rowsAreWrittenInTheArticlesBatchWithTheCodecMap() = runTest {
         val rows = ArticleRows(
             images = listOf(image("a1", "1"), image("a1", "2")),
