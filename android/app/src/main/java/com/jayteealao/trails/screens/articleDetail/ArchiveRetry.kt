@@ -82,8 +82,14 @@ private const val COMPLETE = "complete"
  *
  * @property isError the archive failed; the icon is in the error colour, beside the words.
  * @property canRetry the row offers Try again.
+ * @property offline the phone is offline: an understated row with a cloud-off icon and no Try again.
  */
-data class ArchiveRow(val words: String, val isError: Boolean, val canRetry: Boolean)
+data class ArchiveRow(
+    val words: String,
+    val isError: Boolean,
+    val canRetry: Boolean,
+    val offline: Boolean = false,
+)
 
 /** The status row above the tabs, or null when there is nothing to say; see [ArchiveRow]. */
 fun archiveRowFor(hasText: Boolean, status: String?, retry: ArchiveRetryState): ArchiveRow? = when {

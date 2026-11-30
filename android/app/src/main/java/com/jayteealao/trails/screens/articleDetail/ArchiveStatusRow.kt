@@ -22,6 +22,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -29,6 +30,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jayteealao.trails.R
 import com.jayteealao.trails.data.archive.RetryFailure
 import com.jayteealao.trails.screens.theme.TrailsTheme
 
@@ -36,7 +38,8 @@ import com.jayteealao.trails.screens.theme.TrailsTheme
  * The state of the archive in one slim row, a sibling above the tab row: an icon, the words, and
  * Try again when the archive failed. The row never lies over the text, and it wraps rather than
  * hiding words. The words are a polite live region, so a change is read out; the icon repeats
- * them and is hidden from screen readers.
+ * them and is hidden from screen readers. An [ArchiveRow.offline] row is the understated offline
+ * line: a cloud-off icon, the words, and no Try again.
  */
 @Composable
 fun ArchiveStatusRow(row: ArchiveRow, onRetry: () -> Unit, modifier: Modifier = Modifier) {
@@ -52,12 +55,21 @@ fun ArchiveStatusRow(row: ArchiveRow, onRetry: () -> Unit, modifier: Modifier = 
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = if (row.isError) ReaderNoticeIcons.Failed else ReaderNoticeIcons.Waiting,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
-                tint = if (row.isError) colors.error else colors.onSurfaceVariant,
-            )
+            if (row.offline) {
+                Icon(
+                    painter = painterResource(id = R.drawable.cloud_off_24px),
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                    tint = colors.onSurfaceVariant,
+                )
+            } else {
+                Icon(
+                    imageVector = if (row.isError) ReaderNoticeIcons.Failed else ReaderNoticeIcons.Waiting,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                    tint = if (row.isError) colors.error else colors.onSurfaceVariant,
+                )
+            }
             Text(
                 text = row.words,
                 modifier = Modifier
@@ -67,7 +79,7 @@ fun ArchiveStatusRow(row: ArchiveRow, onRetry: () -> Unit, modifier: Modifier = 
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 20.sp),
                 color = colors.onSurfaceVariant,
             )
-            if (row.canRetry) {
+            if (row.canRetry && !row.offline) {
                 TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Try again")
                 }
@@ -91,6 +103,15 @@ private fun ArchiveStatusRowPreviews(darkTheme: Boolean = false) {
                 archiveRowFor(hasText = true, status = status, retry = retry)
                     ?.let { ArchiveStatusRow(it, onRetry = {}) }
             }
+            ArchiveStatusRow(
+                row = ArchiveRow(
+                    words = "Offline. Tags and suggestions will update when you're back online.",
+                    isError = false,
+                    canRetry = false,
+                    offline = true,
+                ),
+                onRetry = {},
+            )
         }
     }
 }
