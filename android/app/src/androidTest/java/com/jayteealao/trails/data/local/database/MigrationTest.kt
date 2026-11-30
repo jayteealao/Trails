@@ -238,9 +238,15 @@ class MigrationTest {
                 db.texts("SELECT tag || '|' || state || '|' || origin || '|' || updatedAt || '|' || pendingPush FROM article_tags WHERE itemId = 'a1'"),
             )
             assertEquals(0L, db.long("SELECT COUNT(*) FROM pragma_table_info('article_tags') WHERE name IN ('sortId', 'type')"))
-            // The tag of the live article is an approved vocabulary entry.
-            assertEquals(listOf("garden|approved"), db.texts("SELECT name || '|' || state FROM tag_vocabulary"))
-            assertEquals(0L, db.long("SELECT COUNT(*) FROM sync_cursor"))
+            // The tag of the live article is an approved vocabulary entry, pending a push and
+            // stamped with the upgrade time, which the vocabulary_seed cursor also holds.
+            assertEquals(listOf("garden|approved|1"), db.texts("SELECT name || '|' || state || '|' || pendingPush FROM tag_vocabulary"))
+            assertEquals(1L, db.long("SELECT COUNT(*) FROM tag_vocabulary WHERE createdAt = updatedAt AND updatedAt > 0"))
+            assertEquals(listOf("vocabulary_seed"), db.texts("SELECT name FROM sync_cursor"))
+            assertEquals(
+                1L,
+                db.long("SELECT COUNT(*) FROM sync_cursor c JOIN tag_vocabulary v ON c.value = v.updatedAt WHERE c.name = 'vocabulary_seed'"),
+            )
             assertEquals(listOf("a1"), db.searchTitle("roses"))
         }
     }
@@ -275,7 +281,8 @@ class MigrationTest {
             assertTrue("index_article_tags_tag" in db.texts("SELECT name FROM pragma_index_list('article_tags')"))
             // Version 12: the tag is applied and manual, and the live article's tag is in the vocabulary.
             assertEquals(listOf("applied|manual"), db.texts("SELECT state || '|' || origin FROM article_tags WHERE itemId = 'a1'"))
-            assertEquals(listOf("garden"), db.texts("SELECT name FROM tag_vocabulary"))
+            assertEquals(listOf("garden"), db.texts("SELECT name FROM tag_vocabulary"))
+
             assertEquals(2L, db.long("SELECT COUNT(*) FROM article_fts_docsize"))
         }
     }

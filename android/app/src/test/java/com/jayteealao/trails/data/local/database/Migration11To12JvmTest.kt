@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,7 +30,8 @@ internal val TAG_COLUMNS_DROPPED_AT_12 = setOf("sortId", "type")
 /**
  * A version 11 library opens in the current app with every tag kept as an applied manual tag,
  * the unused tag columns gone, the reader's tags of live articles seeded as the approved
- * vocabulary, an empty pull cursor table, and every other table unchanged.
+ * vocabulary stamped with the upgrade time and pending a push, a `vocabulary_seed` cursor
+ * holding that same time, and every other table unchanged.
  *
  * The version 11 file is built on the host from the exported version 11 schema with the
  * bundled engine, then opened through [configureAppDatabase] exactly as the app opens it, so
@@ -51,6 +53,9 @@ class Migration11To12JvmTest {
     private val articles = linkedMapOf("a" to false, "b" to false, "deleted" to true)
 
     private val tags = listOf("a" to "rust", "a" to "kotlin", "b" to "rust", "deleted" to "gone")
+
+    /** itemId to tag of the library whose only tagged article is deleted. */
+    private val deletedOnlyTags = listOf("deleted" to "gone")
 
     @Before
     fun setUp() {
@@ -75,7 +80,9 @@ class Migration11To12JvmTest {
             .build()
         try {
             // The first DAO call opens the database: Room migrates 11 to 12 and validates the schema.
+            val beforeOpen = System.currentTimeMillis()
             assertEquals(2, db.articleDao().countAllArticles())
+            val afterOpen = System.currentTimeMillis()
 
             db.useReaderConnection { connection ->
                 assertEquals(listOf("12"), connection.usePrepared("PRAGMA user_version") { it.texts() })
@@ -106,17 +113,30 @@ class Migration11To12JvmTest {
                         connection.usePrepared(selectAll(table, columns)) { it.rows(columns.size) },
                     )
                 }
-                // The tags of live articles are the approved vocabulary; the deleted article's tag is not.
+                // The tags of live articles are the approved vocabulary, pending a push and stamped
+                // with the upgrade time; the deleted article's tag is not.
+                val vocabulary = connection.usePrepared(
+                    "SELECT name, state, origin, pendingPush, createdAt, updatedAt FROM tag_vocabulary ORDER BY name"
+                ) { it.rows(6) }
                 assertEquals(
                     listOf(
-                        listOf("kotlin", "approved", "manual", "0", "0", "0"),
-                        listOf("rust", "approved", "manual", "0", "0", "0"),
+                        listOf("kotlin", "approved", "manual", "1"),
+                        listOf("rust", "approved", "manual", "1"),
                     ),
-                    connection.usePrepared(
-                        "SELECT name, state, origin, createdAt, updatedAt, pendingPush FROM tag_vocabulary ORDER BY name"
-                    ) { it.rows(6) },
+                    vocabulary.map { it.take(4) },
                 )
-                assertEquals(listOf("0"), connection.usePrepared("SELECT COUNT(*) FROM sync_cursor") { it.texts() })
+                val seededAt = vocabulary.first()[4]!!.toLong()
+                assertTrue("seeded at $seededAt, opened $beforeOpen..$afterOpen", seededAt in beforeOpen..afterOpen)
+                for (row in vocabulary) {
+                    assertEquals("createdAt of ${row[0]}", seededAt.toString(), row[4])
+                    assertEquals("updatedAt of ${row[0]}", seededAt.toString(), row[5])
+                }
+                // The seed cursor holds the same time, so the sync can tell these rows from a later change.
+                assertEquals(
+                    listOf(listOf(SyncCursor.VOCABULARY_SEED, seededAt.toString())),
+                    connection.usePrepared("SELECT name, value FROM sync_cursor ORDER BY name") { it.rows(2) },
+                )
+                assertEquals("vocabulary_seed", SyncCursor.VOCABULARY_SEED)
             }
             // Raises an error when the index and the content table disagree.
             db.useWriterConnection { it.executeSQL("INSERT INTO article_fts(article_fts) VALUES('integrity-check')") }
@@ -129,8 +149,29 @@ class Migration11To12JvmTest {
         }
     }
 
+    @Test
+    fun version11Library_withOnlyADeletedArticleTagged_migratesWithAnEmptyVocabulary_andNoSeedCursor() = runTest {
+        createVersion11Library(deletedOnlyTags)
+
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .configureAppDatabase(context)
+            .build()
+        try {
+            assertEquals(2, db.articleDao().countAllArticles())
+            db.useReaderConnection { connection ->
+                assertEquals(listOf("12"), connection.usePrepared("PRAGMA user_version") { it.texts() })
+                assertEquals(listOf("0"), connection.usePrepared("SELECT COUNT(*) FROM tag_vocabulary") { it.texts() })
+                assertEquals(listOf("0"), connection.usePrepared("SELECT COUNT(*) FROM sync_cursor") { it.texts() })
+            }
+        } finally {
+            db.close()
+        }
+    }
+
     /** Creates the version 11 file from `11.json` and fills it; returns every row of each seeded table. */
-    private fun createVersion11Library(): Map<String, List<List<String?>>> {
+    private fun createVersion11Library(
+        tags: List<Pair<String, String>> = this.tags,
+    ): Map<String, List<List<String?>>> {
         val path = context.getDatabasePath(dbName)
         path.parentFile?.mkdirs()
         val connection = BundledSQLiteDriver().open(path.absolutePath)
