@@ -106,6 +106,15 @@ function hasDescription(data: Record<string, unknown> | undefined): boolean {
   return typeof description === 'string' && description.trim() !== '';
 }
 
+/** The names of the reader's approved vocabulary entries that have no description yet, sorted. */
+export async function undescribedApprovedEntries(db: Firestore, uid: string): Promise<string[]> {
+  const snap = await db.collection('users').doc(uid).collection(TAG_VOCABULARY_COLLECTION).get();
+  return snap.docs
+    .filter((doc) => doc.data()['state'] === 'approved' && !hasDescription(doc.data()))
+    .map((doc) => doc.id)
+    .sort();
+}
+
 /**
  * Builds the description of one vocabulary entry from the reader's articles
  * that carry the tag, and stores it on the entry. A description is written

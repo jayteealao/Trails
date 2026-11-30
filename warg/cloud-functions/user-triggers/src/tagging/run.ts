@@ -1,11 +1,14 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   TAGGING_COLLECTION,
+  TAGGING_STATUSES,
   TAGGING_STATUS_DOC,
   TAGS_COLLECTION,
   TAG_VOCABULARY_COLLECTION,
   VOCABULARY_STATES,
   isUsableTagName,
+  readTagOrigin,
+  readTagState,
   tagDocId,
   type ArticleTagDoc,
   type TagVocabularyDoc,
@@ -194,6 +197,24 @@ function statusRef(db: Firestore, uid: string, itemId: string) {
 
 function statusDoc(status: TaggingStatus, reason: string | undefined, at: number): TaggingStatusDoc {
   return reason === undefined ? { status, at } : { status, reason, at };
+}
+
+/** The stored tagging status of an article, when it has a readable one. */
+export async function readTaggingStatus(db: Firestore, uid: string, itemId: string): Promise<TaggingStatus | undefined> {
+  const status = (await statusRef(db, uid, itemId).get()).data()?.['status'];
+  return TAGGING_STATUSES.find((s) => s === status);
+}
+
+/** The names of the tags that the reader applied by hand on an article (a legacy doc counts), sorted. */
+export async function readManualTags(db: Firestore, uid: string, itemId: string): Promise<string[]> {
+  const snap = await userArticleRef(db, uid, itemId).collection(TAGS_COLLECTION).get();
+  return snap.docs
+    .flatMap((doc) => {
+      const data = doc.data();
+      const tag = data['tag'];
+      return readTagState(data) === 'applied' && readTagOrigin(data) === 'manual' && typeof tag === 'string' ? [tag] : [];
+    })
+    .sort();
 }
 
 /** Writes the tagging status of an article outside the run's transaction (a skip or a failure). */
