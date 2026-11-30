@@ -229,7 +229,8 @@ export function summarize(input: {
   const reasons: Record<string, number> = {};
   const auto = noDecisions();
   const gemini = { written: 0, below_bar: 0, duplicate: 0, rejected: 0 };
-  const perTag: Summary['perTag'] = {};
+  // No prototype, so a tag named `constructor` or `__proto__` gets its own counter.
+  const perTag: Summary['perTag'] = Object.create(null) as Summary['perTag'];
   const tagCounts = (tag: string) => (perTag[tag] ??= { ...noDecisions(), manual: 0 });
   let manual = 0;
   let tokens = tokensOf(undefined);

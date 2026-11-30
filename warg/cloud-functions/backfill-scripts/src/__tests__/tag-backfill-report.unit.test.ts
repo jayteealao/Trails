@@ -83,6 +83,19 @@ test('summarize: counts outcomes, reasons and tags by origin', () => {
   assert.equal(summary.perTag['databases']?.manual, 1);
 });
 
+test('summarize: counts a tag named like an object member under its own name', () => {
+  const rows = [
+    articleRow({ itemId: 'a1', title: 'One', manualTags: ['constructor', '__proto__'], outcome: outcome() }),
+  ];
+
+  const summary = summarize({ rows, descriptions: [], bars });
+
+  assert.equal(summary.perTag['constructor']?.manual, 1);
+  assert.equal(summary.perTag['__proto__']?.manual, 1);
+  assert.ok(Object.keys(summary.perTag).includes('__proto__'));
+  assert.equal(({} as Record<string, unknown>)['manual'], undefined);
+});
+
 test('summarize: buckets the scores of manual tags at the bars', () => {
   const scored = (p: number) => ({ tag: 'mine', vocabState: 'approved' as const, probability: p, decision: 'kept' as const });
   const row = articleRow({
