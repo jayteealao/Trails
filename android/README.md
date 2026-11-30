@@ -275,6 +275,14 @@ Trails uses Google Gemini for AI-powered tag suggestions. To enable it:
 2. Enable the Gemini API for your project
 3. No additional configuration is needed in the app — it uses Firebase's built-in Gemini integration
 
+#### App Check
+
+The app sends App Check tokens with its Firebase AI Logic calls (the background article summary), and Firebase refuses a call without a valid token once App Check is enforced for AI Logic.
+
+- **Release builds** use Play Integrity. In the Firebase console, open **App Check** → **Apps**, register the Android app with the Play Integrity provider, and add the SHA-256 fingerprint of the release signing certificate under **Project settings** → **Your apps**. The Play Integrity API must be enabled for the Google Cloud project.
+- **Debug builds** use the debug provider. On first start, a fresh install logs `Enter this debug secret into the allow list in the Firebase Console for your project: <token>`. Add that token under **App Check** → **Apps** → **Manage debug tokens**. Each emulator, device and reinstall gets its own token.
+- Enforcement is set per service under **App Check** → **APIs**. The Cloud Functions callables do not enforce App Check yet.
+
 ### 6. Verify
 
 Build and run the app. On first launch you should see the sign-in screen. After signing in with Google, articles will sync to your Firestore database.

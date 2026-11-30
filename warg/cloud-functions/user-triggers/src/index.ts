@@ -58,11 +58,13 @@ export const onUserArticleSave = onDocumentCreated(
  *
  * Takes { itemId } and answers { outcome, reason? } (see retry.ts).
  *
- * App Check is not enforced: the Android app has no App Check provider yet, so
- * enforcing it would refuse every call. What bounds a caller is the sign-in
+ * App Check is not enforced here yet. The Android app now installs an App Check
+ * provider (Play Integrity in release builds, the debug provider in debug
+ * builds), but app versions already in readers' hands send no token, and
+ * enforcing it would refuse their calls. What bounds a caller is the sign-in
  * check here, the ownership check and claim of retry.ts, and its per-person
- * limit of started retries per hour. Turn on enforceAppCheck once the app sends
- * App Check tokens.
+ * limit of started retries per hour. Turn on enforceAppCheck once the oldest
+ * supported app version sends App Check tokens.
  */
 export const retryArchive = onCall(
   {
