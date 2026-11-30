@@ -1,7 +1,7 @@
 // @ts-check
 import { el } from '../el.js';
 import { state, STAGE_COLORS } from '../state.js';
-import { fetchStats } from '../api.js';
+import { fetchStats, fetchTaggingStats } from '../api.js';
 import { escapeHtml, truncateUrl, formatTimeShort } from '../utils.js';
 import { setLoading, showError, clearError } from '../ui.js';
 
@@ -9,13 +9,58 @@ export async function loadStats() {
   setLoading(true);
   clearError();
   try {
-    state.stats = await fetchStats();
-    renderStats();
-  } catch (err) {
-    showError(`Stats: ${err.message}`);
+    // The tagging counts come from another service: their failure never hides
+    // the archive counts, and the archive error banner stays the archive's.
+    const [archive, tagging] = await Promise.allSettled([fetchStats(), fetchTaggingStats()]);
+    if (archive.status === 'fulfilled') {
+      state.stats = archive.value;
+      renderStats();
+    } else {
+      showError(`Stats: ${archive.reason?.message ?? archive.reason}`);
+    }
+    state.taggingStats = tagging.status === 'fulfilled' ? tagging.value : null;
+    renderTaggingStats(state.taggingStats);
   } finally {
     setLoading(false);
   }
+}
+
+/**
+ * The tagging outcomes of the last 24 hours, or, when the call failed (null),
+ * the three values reset to -- and a note in place of the reasons.
+ * @param {import('../api.js').TaggingStatsResponse | null} t
+ */
+function renderTaggingStats(t) {
+  if (!t) {
+    el.statTagged.textContent = '--';
+    el.statTaggingFailed.textContent = '--';
+    el.statTaggingSkipped.textContent = '--';
+    el.taggingReasons.innerHTML = '<div class="empty-state">Tagging counts unavailable</div>';
+    return;
+  }
+
+  el.statTagged.textContent = t.counts.tagged.toLocaleString();
+  el.statTaggingFailed.textContent = t.counts.failed.toLocaleString();
+  el.statTaggingSkipped.textContent = t.counts.skipped.toLocaleString();
+
+  if (t.topFailureReasons.length === 0) {
+    el.taggingReasons.innerHTML = '<div class="empty-state">No failures</div>';
+    return;
+  }
+
+  el.taggingReasons.innerHTML = `
+    <table class="data-table">
+      <thead><tr><th>Reason</th><th class="td-right">Count</th></tr></thead>
+      <tbody>
+        ${t.topFailureReasons.map(r => `
+          <tr>
+            <td>${escapeHtml(r.reason)}</td>
+            <td class="td-right">${r.count.toLocaleString()}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
 }
 
 function renderStats() {
