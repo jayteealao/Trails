@@ -302,6 +302,12 @@ on itself (project `trails-e428e`, for the `signBlob` call V4 signing uses) and
 dashboard already signs URLs in production, so these are expected to be in place
 — verify read-only before removing the public binding.
 
+The tagging functions of user-triggers read the readability object of an
+archive, so their runtime service account also needs
+`roles/storage.objectViewer` on the bucket (project `trails-414917`); without
+it every tagging run records `failed` / `text_unavailable`. The grant and its
+read-only check are in `warg/README.md` (first tagging rollout, step 2).
+
 ### Rollback
 
 If the signed-URL path regresses, re-open the bucket (disable PAP first if it

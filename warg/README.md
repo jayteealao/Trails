@@ -711,6 +711,22 @@ Order of the first rollout, from `warg/`:
    `pnpm run deploy -- --functions-only --with-rules`. Wait until the
    `canonicalId` and `tag` indexes show as enabled in the Firebase console
    (Firestore, Indexes, Single field).
+   Then let the tagging functions read the archive bucket. Find their runtime
+   service account (2nd-gen functions run as the Compute Engine default
+   account, `<project-number>-compute@developer.gserviceaccount.com`, unless
+   a `serviceAccount` is set):
+
+   ```bash
+   gcloud functions describe onSharedArticleReadable --gen2 --region=us-central1      --project=trails-e428e --format='value(serviceConfig.serviceAccountEmail)'
+   gcloud storage buckets add-iam-policy-binding gs://htbase-archives-standard      --project=trails-414917 --member=serviceAccount:<that account>      --role=roles/storage.objectViewer
+   # check, read-only:
+   gcloud storage buckets get-iam-policy gs://htbase-archives-standard      --project=trails-414917 --format=json | rg '<that account>'
+   ```
+
+   The default account is shared by the other functions of the project, so
+   the grant lets them read archive content too. To keep it to tagging, run
+   user-triggers as its own service account (the `serviceAccount` option of
+   the triggers) and grant that one instead.
 3. Seed each reader's vocabulary from their existing tags with
    `seed-vocabulary` of `@warg/backfill-scripts` (a dry run, then `--apply`;
    see its README, "Vocabulary seed"). Without it a run never scores the
