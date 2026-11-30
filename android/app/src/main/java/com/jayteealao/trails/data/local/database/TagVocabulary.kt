@@ -53,4 +53,14 @@ data class TagVocabularyEntry(
 data class SyncCursor(
     @PrimaryKey val name: String,
     val value: Long,
-)
+) {
+    companion object {
+        /**
+         * The time of the upgrade that seeded the vocabulary from the reader's tags. A
+         * vocabulary entry still pending a push whose `updatedAt` is at or before it is a
+         * seeded one: it is sent only where the server has no entry of that name. The row is
+         * removed once no seeded entry is left to send.
+         */
+        const val VOCABULARY_SEED = "vocabulary_seed"
+    }
+}

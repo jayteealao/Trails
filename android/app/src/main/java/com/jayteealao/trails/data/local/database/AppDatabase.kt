@@ -295,12 +295,21 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
         connection.execSQL("ALTER TABLE `article_tags` DROP COLUMN `type`")
         connection.execSQL("CREATE TABLE IF NOT EXISTS `tag_vocabulary` (`name` TEXT NOT NULL, `state` TEXT NOT NULL, `origin` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `pendingPush` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`name`))")
         connection.execSQL("CREATE TABLE IF NOT EXISTS `sync_cursor` (`name` TEXT NOT NULL, `value` INTEGER NOT NULL, PRIMARY KEY(`name`))")
-        // The reader's tags on live articles become the approved vocabulary. They are not
-        // marked for a push: the phone only keeps its own copy of what it already has.
+        // The reader's tags on live articles become the approved vocabulary, stamped with the
+        // time of the upgrade and marked for a push. The first sync sends each one only where
+        // the server has no entry of that name, so a pending or described server entry keeps
+        // its state; the vocabulary_seed cursor holds the same time so the sync can tell these
+        // rows from a later change. A library with no tag gets no cursor row.
+        val seededAt = System.currentTimeMillis()
         connection.execSQL(
             "INSERT OR IGNORE INTO `tag_vocabulary` (`name`, `state`, `origin`, `createdAt`, `updatedAt`, `pendingPush`) " +
-                "SELECT DISTINCT t.`tag`, 'approved', 'manual', 0, 0, 0 FROM `article_tags` t " +
+                "SELECT DISTINCT t.`tag`, 'approved', 'manual', $seededAt, $seededAt, 1 FROM `article_tags` t " +
                 "JOIN `article` a ON a.`itemId` = t.`itemId` WHERE a.`deleted_at` IS NULL"
+        )
+        connection.execSQL(
+            "INSERT OR REPLACE INTO `sync_cursor` (`name`, `value`) " +
+                "SELECT '${SyncCursor.VOCABULARY_SEED}', $seededAt " +
+                "WHERE EXISTS (SELECT 1 FROM `tag_vocabulary`)"
         )
     }
 }
