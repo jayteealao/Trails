@@ -1,4 +1,5 @@
 import type { Pocket } from '@warg/article-writer';
+import type { TaggingStatus } from '@warg/shared/tag-contract';
 
 /**
  * Archive classification for dashboard display.
@@ -110,4 +111,20 @@ export interface CompletedTodayResponse {
   completedToday: number;
   since: string;
   truncated: boolean;
+}
+
+/**
+ * Response of GET /stats/tagging: the outcomes of the dashboard user's tagging
+ * runs since `since` (ISO, `windowHours` before now). Each article keeps one
+ * status doc, the outcome of its latest run, so an article counts once. Reasons
+ * come from `failed` statuses only; a status without a reason counts as
+ * `unknown`. Reasons never carry a tag name.
+ */
+export interface TaggingStatsResponse {
+  since: string;
+  windowHours: number;
+  /** Every status, zeros included. */
+  counts: Record<TaggingStatus, number>;
+  /** By count, then by reason; at most TOP_FAILURE_REASONS entries. */
+  topFailureReasons: Array<{ reason: string; count: number }>;
 }
