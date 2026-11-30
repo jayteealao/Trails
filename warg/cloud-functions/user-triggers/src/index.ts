@@ -14,12 +14,8 @@ import {
   gatewayBeginConfig,
   getGatewayUrl,
 } from './secrets.js';
-import { TaggingConfigError } from './tagging/config.js';
-import { askGemini } from './tagging/gemini-client.js';
-import { askJev } from './tagging/jev-client.js';
-import { loadReadabilityText } from './tagging/readability-text.js';
+import { makeTaggingDeps } from './tagging/deps.js';
 import { handleVocabularyWritten } from './tagging/description.js';
-import type { TaggingDeps } from './tagging/run.js';
 import { handleArticleTagWritten, handleSharedArticleReadable, handleUserArticleLinked } from './tagging/triggers.js';
 
 // Initialize Firebase Admin
@@ -89,45 +85,11 @@ export const retryArchive = onCall(
   }
 );
 
-/** The model requests of a tagging run: 60 s per attempt, 3 attempts. */
-const JEV_TIMEOUT_MS = 60_000;
-const JEV_MAX_ATTEMPTS = 3;
-
-/** The Gemini requests of tagging and of tag descriptions: 60 s per attempt, 3 attempts. */
-const GEMINI_TIMEOUT_MS = 60_000;
-const GEMINI_MAX_ATTEMPTS = 3;
-
-/** The Gemini key, read at call time; empty is a config failure of the run, not a crash. */
-function geminiApiKey(): string {
-  const apiKey = GEMINI_API_KEY.value();
-  if (!apiKey) {
-    throw new TaggingConfigError('GEMINI_API_KEY is not configured; create it as a Secret Manager secret');
-  }
-  return apiKey;
-}
-
 /** The real dependencies of a tagging run. The keys are read inside the run, never at module load. */
-const taggingDeps: TaggingDeps = {
-  loadText: (gcsPath) => loadReadabilityText(gcsPath),
-  askJev: (request, config) => {
-    const apiKey = TYPESAFE_API_KEY.value();
-    if (!apiKey) {
-      throw new TaggingConfigError('TYPESAFE_API_KEY is not configured; create it as a Secret Manager secret');
-    }
-    return askJev({ apiUrl: config.apiUrl, apiKey, timeoutMs: JEV_TIMEOUT_MS, maxAttempts: JEV_MAX_ATTEMPTS }, request);
-  },
-  askGemini: (request, config) =>
-    askGemini(
-      {
-        apiUrl: config.geminiApiUrl,
-        apiKey: geminiApiKey(),
-        model: config.geminiModel,
-        timeoutMs: GEMINI_TIMEOUT_MS,
-        maxAttempts: GEMINI_MAX_ATTEMPTS,
-      },
-      request
-    ),
-};
+const taggingDeps = makeTaggingDeps({
+  typesafeApiKey: () => TYPESAFE_API_KEY.value(),
+  geminiApiKey: () => GEMINI_API_KEY.value(),
+});
 
 /**
  * Firestore trigger: a shared article was written. When its readability
