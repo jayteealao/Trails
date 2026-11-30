@@ -65,18 +65,20 @@ class ArticleSummaryWorker @AssistedInject constructor(
                         Result.success()
                     }
                 }
-                is ArticleSummaryResult.Error -> retry(itemId, result.cause?.javaClass?.simpleName ?: "error")
+                is ArticleSummaryResult.Error ->
+                    retry(itemId, result.cause?.javaClass?.simpleName ?: "error", result.cause)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            retry(itemId, e.javaClass.simpleName)
+            retry(itemId, e.javaClass.simpleName, e)
         }
     }
 
-    private fun retry(itemId: String, reason: String): Result {
+    /** Retries the job, or gives up after the last attempt; [cause] is logged with its message and stack. */
+    private fun retry(itemId: String, reason: String, cause: Throwable? = null): Result {
         val result = Result.retry().giveUpAfter(runAttemptCount, MAX_SUMMARY_ATTEMPTS)
-        Timber.w("summary_job %s %s %s", if (result == Result.retry()) "retry" else "gave_up", itemId, reason)
+        Timber.w(cause, "summary_job %s %s %s", if (result == Result.retry()) "retry" else "gave_up", itemId, reason)
         return result
     }
 
