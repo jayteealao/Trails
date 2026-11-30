@@ -821,7 +821,7 @@ deploy_worker() {
 function_names_for() {
   case "$1" in
     archive-gateway)   echo "archiveGateway" ;;
-    user-triggers)     echo "onUserArticleSave retryArchive onSharedArticleReadable onUserArticleLinked onTagVocabularyWritten" ;;
+    user-triggers)     echo "onUserArticleSave retryArchive onSharedArticleReadable onUserArticleLinked onTagVocabularyWritten onArticleTagWritten" ;;
     backfill-archiver) echo "backfillArchiver backfillStatus articleStatusDerive" ;;
     dashboard-api)     echo "dashboardApi" ;;
     *)                 echo "" ;;
@@ -835,7 +835,7 @@ function_names_for() {
 # deploy harness fails when an exported function outside this table is neither.
 private_functions_for() {
   case "$1" in
-    user-triggers)     echo "onUserArticleSave onSharedArticleReadable onUserArticleLinked onTagVocabularyWritten" ;;
+    user-triggers)     echo "onUserArticleSave onSharedArticleReadable onUserArticleLinked onTagVocabularyWritten onArticleTagWritten" ;;
     backfill-archiver) echo "backfillArchiver articleStatusDerive" ;;
     *)                 echo "" ;;
   esac
