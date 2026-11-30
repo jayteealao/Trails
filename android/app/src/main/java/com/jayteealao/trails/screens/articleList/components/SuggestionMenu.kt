@@ -61,7 +61,8 @@ fun SuggestionMenu(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
-            containerColor = colors.surfaceContainerHigh,
+            // The surface colour of the design, so the menu stands apart from the raised sheet.
+            containerColor = colors.surface,
             modifier = Modifier.widthIn(max = 280.dp),
         ) {
             val small = MaterialTheme.typography.labelLarge.copy(
