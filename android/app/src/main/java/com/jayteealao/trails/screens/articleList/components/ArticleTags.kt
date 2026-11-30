@@ -19,6 +19,13 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.ui.tooling.preview.Preview
+import com.jayteealao.trails.screens.theme.TrailsTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -117,7 +124,8 @@ private fun TagSlot(
     onDismiss: (String) -> Unit,
     onClearError: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    val held = LocalHeldSuggestion.current == tag
+    var expanded by remember { mutableStateOf(held) }
     val suggested = present && !applied
     LaunchedEffect(suggested) {
         if (!suggested) expanded = false
@@ -141,6 +149,12 @@ private fun TagSlot(
         )
     }
 }
+
+/**
+ * The suggested tag whose menu starts open, for the held design states and the previews; null in
+ * the app, where a menu opens only on a tap.
+ */
+internal val LocalHeldSuggestion = staticCompositionLocalOf<String?> { null }
 
 /** Whether the person turned animations off: the animator duration scale of the phone is 0. */
 @Composable
@@ -168,4 +182,38 @@ internal class TagSlots {
     fun release(tag: String) {
         order.remove(tag)
     }
+}
+
+/** A 44-character tag, eight applied tags and four suggestions, at the narrowest phone width. */
+private val WorstApplied = listOf(
+    "algorithms", "database", "zig", "performance-engineering-and-observability-x", "rust",
+    "sqlite", "compilers", "systems",
+)
+private val WorstSuggested = listOf("memory-safety", "benchmarks", "libc", "ethics")
+
+@Composable
+private fun TagSectionWorst() {
+    Surface {
+        TagSection(
+            applied = WorstApplied,
+            suggested = WorstSuggested,
+            onOpenSheet = {},
+            pending = setOf("benchmarks"),
+            modifier = Modifier
+                .width(360.dp)
+                .padding(16.dp),
+        )
+    }
+}
+
+@Preview(name = "Tag row, worst case, light", widthDp = 360)
+@Composable
+internal fun TagSectionWorstPreview() {
+    TrailsTheme(darkTheme = false) { TagSectionWorst() }
+}
+
+@Preview(name = "Tag row, worst case, dark", widthDp = 360)
+@Composable
+internal fun TagSectionWorstDarkPreview() {
+    TrailsTheme(darkTheme = true) { TagSectionWorst() }
 }

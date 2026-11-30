@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,7 +62,10 @@ import com.jayteealao.trails.screens.auth.AuthUiState
 import com.jayteealao.trails.screens.auth.SignInPanel
 import com.jayteealao.trails.screens.auth.WORST_SIGN_IN_STATE
 import com.jayteealao.trails.screens.components.ErrorMessage
+import com.jayteealao.trails.screens.articleList.components.LocalHeldSuggestion
+import com.jayteealao.trails.screens.components.addedTagMessage
 import com.jayteealao.trails.screens.components.showDeleted
+import com.jayteealao.trails.screens.components.showTagChange
 import com.jayteealao.trails.screens.components.showError
 import com.jayteealao.trails.screens.settings.SettingsScreenContent
 import com.jayteealao.trails.screens.settings.SettingsState
@@ -203,7 +207,48 @@ private data class ListFixture(
     val library: LibraryState = LibraryState(hasArticles = false, signedIn = false),
     val failedChange: Boolean = false,
     val deleted: Boolean = false,
+    /** The proposed tags the library does not hold yet. */
+    val pending: Set<String> = emptySet(),
+    /** The suggested tag whose menu is held open, or null. */
+    val menuOpen: String? = null,
+    /** The reader has approved or dismissed a suggestion: Undo is held, or the list says none is left. */
+    val reviewed: Boolean = false,
+    val offline: Boolean = false,
 )
+
+/** Rows with applied tags and the backend's suggestions. */
+private val TAG_ROWS = listOf(
+    ArticleItem(
+        "tag-1", "Shlemiel the Painter Is Back: How Zig's libc Rewrite Made SQLite Slower", "https://dennisforbes.ca/a",
+        tagsString = "algorithms,database", suggestedTagsString = "zig",
+    ),
+    ArticleItem(
+        "tag-2", "Counting the street trees of a small city", "https://example.org/trees",
+        tagsString = "cities", suggestedTagsString = "ethics",
+    ),
+) + SAMPLE_ROWS
+
+/** The rows once every suggestion was reviewed. */
+private val REVIEWED_ROWS = listOf(
+    ArticleItem(
+        "tag-1", "Shlemiel the Painter Is Back: How Zig's libc Rewrite Made SQLite Slower", "https://dennisforbes.ca/a",
+        tagsString = "algorithms,database,zig",
+    ),
+) + SAMPLE_ROWS
+
+private const val LONG_TAG = "performance-engineering-and-observability-x"
+
+/** The worst tag row: a 44-character tag, 8 applied and 4 suggested, a long title and domain. */
+private val TAG_WORST_ROWS = listOf(
+    ArticleItem(
+        itemId = "tag-worst",
+        title = LONG_TITLE.take(150),
+        url = "https://reading-room.archive.the-longest-subdomain-in-the-list.of-collected-essays.example.org/a",
+        tagsString = listOf("algorithms", "database", "zig", LONG_TAG, "rust", "sqlite", "compilers", "systems")
+            .joinToString(","),
+        suggestedTagsString = "memory-safety,benchmarks,libc,ethics",
+    ),
+) + SAMPLE_ROWS
 
 private val LOAD_FAILED = LoadState.Error(IllegalStateException("design state"))
 
@@ -233,6 +278,12 @@ private val LIST_STATES = mapOf(
     "favourites-loading" to ListFixture(ArticleListTab.FAVOURITES, refresh = LoadState.Loading),
     "favourites-error" to ListFixture(ArticleListTab.FAVOURITES, refresh = LOAD_FAILED),
     "favourites-worst" to ListFixture(ArticleListTab.FAVOURITES, rows = WORST_ROWS, failedChange = true),
+    "tags-default" to ListFixture(ArticleListTab.HOME, rows = TAG_ROWS),
+    "tags-menu" to ListFixture(ArticleListTab.HOME, rows = TAG_ROWS, pending = setOf("zig"), menuOpen = "zig"),
+    "tags-reviewed" to ListFixture(ArticleListTab.HOME, rows = REVIEWED_ROWS.take(1) + TAG_ROWS.drop(1), reviewed = true),
+    "tags-empty-reviewed" to ListFixture(ArticleListTab.HOME, rows = REVIEWED_ROWS, reviewed = true),
+    "tags-offline" to ListFixture(ArticleListTab.HOME, rows = TAG_ROWS, offline = true),
+    "tags-worst" to ListFixture(ArticleListTab.HOME, rows = TAG_WORST_ROWS, pending = setOf("benchmarks")),
 )
 
 /** The actions sheet of each held state, over the sample list. */
@@ -336,8 +387,20 @@ private fun ListStateScreen(fixture: ListFixture) {
     val paging = remember(fixture) {
         flowOf(PagingData.from(fixture.rows, LoadStates(refresh = fixture.refresh, prepend = done, append = done)))
     }
-    val state = ArticleListState(selectedTab = fixture.tab, library = fixture.library)
+    val state = ArticleListState(
+        selectedTab = fixture.tab,
+        library = fixture.library,
+        pendingTags = fixture.pending,
+        offline = fixture.offline,
+        reviewed = fixture.reviewed,
+    )
     val snackbarHostState = remember { SnackbarHostState() }
+    if (fixture.reviewed && fixture.rows.any { it.suggestedTags.isNotEmpty() }) {
+        // The Undo message comes back each time it ends, so it can be captured at any time.
+        LaunchedEffect(Unit) {
+            while (true) snackbarHostState.showTagChange(addedTagMessage("zig")) {}
+        }
+    }
     if (fixture.failedChange) {
         // The message comes back each time it ends, so it can be captured at any time.
         LaunchedEffect(Unit) {
@@ -356,13 +419,15 @@ private fun ListStateScreen(fixture: ListFixture) {
             syncing = false,
             snackbarHostState = snackbarHostState,
         ) {
-            ArticleListScreenContent(
-                lazyItems = paging.collectAsLazyPagingItems(),
-                viewStore = ViewStore { state },
-                onSelectArticle = {},
-                onOpenTagManagement = {},
-                useCardLayout = false,
-            )
+            CompositionLocalProvider(LocalHeldSuggestion provides fixture.menuOpen) {
+                ArticleListScreenContent(
+                    lazyItems = paging.collectAsLazyPagingItems(),
+                    viewStore = ViewStore { state },
+                    onSelectArticle = {},
+                    onOpenTagManagement = {},
+                    useCardLayout = false,
+                )
+            }
         }
     }
 }
@@ -406,6 +471,12 @@ private fun SearchStateScreen(fixture: SearchFixture) {
  * The list states are `home-` and `favourites-` with `default` | `empty` | `loading` | `error` |
  * `worst`; the search states are `search-` with the same five. `favourites-default` holds the
  * message of a deleted article with Undo.
+ *
+ * The tag states of the list are `tags-default` (applied tags and a suggestion on a row),
+ * `tags-menu` (the menu of a proposed tag held open), `tags-reviewed` (the Undo message of an
+ * approved tag held), `tags-empty-reviewed` (no suggestion left, with its line at the end of the
+ * list), `tags-offline` (the offline line) and `tags-worst` (a 44-character tag, eight applied
+ * and four suggested tags, a 150-character title and a long domain).
  *
  * The actions sheet states are `actions-` with the same five, over the sample list.
  *
