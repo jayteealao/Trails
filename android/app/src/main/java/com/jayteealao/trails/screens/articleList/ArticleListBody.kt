@@ -128,7 +128,7 @@ private fun emptyHome(library: LibraryState): ArticleListBody {
         else -> ArticleListBody.Message(
             icon = ListNoticeIcon.BOOK,
             title = "Nothing saved yet",
-            text = "Share a link to Trails from any app. It is archived, and tagged with your own tags, in the background.",
+            text = "Share a link to Trails from any app. It is archived in the background, and tagged once tagging is on for your account.",
         )
     }
 }

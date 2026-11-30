@@ -121,7 +121,7 @@ class ArticleListBodyTest {
         val message = message(library = signedIn)
         assertEquals("Nothing saved yet", message.title)
         assertEquals(
-            "Share a link to Trails from any app. It is archived, and tagged with your own tags, in the background.",
+            "Share a link to Trails from any app. It is archived in the background, and tagged once tagging is on for your account.",
             message.text,
         )
         assertEquals(emptyList<ListAction>(), message.actions)
