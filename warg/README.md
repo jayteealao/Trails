@@ -616,6 +616,16 @@ choice a `tagging_scheduled` line (no article text, title, URL or tag name):
 gcloud logging read 'jsonPayload.event="tagging_run"' --project trails-e428e --limit 5
 ```
 
+The dashboard Overview shows the tagging outcomes of the last 24 hours under
+the archive counts: how many articles were tagged, failed and skipped, and the
+top five failure reasons. It reads them from dashboard-api
+(`GET /stats/tagging`), which counts the dashboard user's status docs with one
+collection-group query on their time. That query needs the `tagging.at` field
+index of `firebase/firestore.indexes.json`, which deploys with the rules; until
+it is enabled, and while dashboard-api lacks the route, the Overview says
+"Tagging counts unavailable" and keeps the archive counts. Deploy dashboard-api
+with or before the dashboard, as for the completed-today count above.
+
 #### New tags and descriptions
 
 The tag request also asks Jev whether any of the reader's tags fit the
