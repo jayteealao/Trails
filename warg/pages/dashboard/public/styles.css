@@ -692,7 +692,7 @@ body {
 
 .data-table .td-url { max-width: 400px; color: var(--text-0); }
 .data-table .td-id { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-3); }
-.data-table .td-right { text-align: right; }
+.data-table .td-right { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* ===== Status Badges ===== */
 .status-badge {
