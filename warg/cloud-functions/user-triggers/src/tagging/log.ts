@@ -39,7 +39,7 @@ export function redactDetail(error: unknown): string {
 export type ProposalOutcome = 'written' | 'below_bar' | 'duplicate' | 'rejected';
 
 /** What became of a description build. */
-export type DescriptionBuildOutcome = 'built' | 'no_sources' | 'already_described' | 'rejected' | 'failed';
+export type DescriptionBuildOutcome = 'built' | 'no_sources' | 'already_described' | 'over_budget' | 'rejected' | 'failed';
 
 function emit(severity: 'INFO' | 'WARNING' | 'ERROR', fields: Record<string, unknown>): void {
   const line = JSON.stringify({ severity, ...fields });

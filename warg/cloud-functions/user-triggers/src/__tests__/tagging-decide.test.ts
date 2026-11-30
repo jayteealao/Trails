@@ -111,6 +111,7 @@ const NAMES = [
   'DESCRIPTION_SOURCE_ARTICLES',
   'ANY_FIT_THRESHOLD',
   'MAX_TAGS_PER_RUN',
+  'DESCRIPTION_DAILY_LIMIT',
 ];
 
 function withEnv(values: Record<string, string>, fn: () => void) {
@@ -144,6 +145,7 @@ test('with no values set the config is the defaults, with tagging off', withEnv(
     descriptionSourceArticles: 5,
     anyFitThreshold: 0.5,
     maxTagsPerRun: 400,
+    descriptionDailyLimit: 50,
   });
 }));
 
@@ -169,6 +171,7 @@ for (const [name, value] of [
   ['DESCRIPTION_SOURCE_ARTICLES', '-3'],
   ['ANY_FIT_THRESHOLD', '2'],
   ['MAX_TAGS_PER_RUN', '-5'],
+  ['DESCRIPTION_DAILY_LIMIT', '-1'],
 ] as const) {
   test(`${name}=${value} throws TaggingConfigError naming the param`, withEnv({ [name]: value }, () => {
     assert.throws(() => readTaggingConfig(), (error: unknown) => {

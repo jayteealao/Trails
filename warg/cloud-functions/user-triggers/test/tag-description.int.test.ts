@@ -158,6 +158,29 @@ describe('tag descriptions', () => {
     expect((await vocabularyRef(U1, 'rust').get()).data()?.['description']).toBe(RUST_DESCRIPTION);
   });
 
+  it("a reader over the day's description limit gets no call until the next day", async () => {
+    await seedTagged(U1, 'a1', 'rust');
+    const after = await seedEntry(U1, 'rust');
+    const day = Date.UTC(2026, 10, 30, 12);
+    await db.collection('users').doc(U1).collection('tagging').doc('descriptionBudget').set({ day: '2026-11-30', count: 2 });
+    const gemini = fakeGemini({ replies: [geminiFixture('gemini-description-response.json')] });
+    const limited = (nowMs: number): DescriptionDeps => ({
+      config: () => testConfig({ descriptionDailyLimit: 2 }),
+      askGemini: gemini.askGemini,
+      nowMs: () => nowMs,
+    });
+
+    expect(await written(after, limited(day), day)).toEqual({ outcome: 'over_budget', retryable: false });
+    expect(gemini.fetches()).toBe(0);
+
+    const nextDay = day + 24 * 60 * 60 * 1000;
+    expect(await written(after, limited(nextDay), nextDay)).toMatchObject({ outcome: 'built' });
+    expect((await db.collection('users').doc(U1).collection('tagging').doc('descriptionBudget').get()).data()).toEqual({
+      day: '2026-12-01',
+      count: 1,
+    });
+  });
+
   it('an entry that already has a description makes no call', async () => {
     await seedTagged(U1, 'a1', 'rust');
     const after = await seedEntry(U1, 'rust', { description: 'Hand-written.' });

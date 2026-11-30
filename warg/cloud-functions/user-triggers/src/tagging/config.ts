@@ -23,6 +23,7 @@ export const TAGGING_DEFAULTS = {
   descriptionSourceArticles: 5,
   anyFitThreshold: '0.5',
   maxTagsPerRun: 400,
+  descriptionDailyLimit: 50,
 } as const;
 
 export const TAGGING_ENABLED = defineBoolean('TAGGING_ENABLED', {
@@ -79,6 +80,11 @@ export const MAX_TAGS_PER_RUN = defineInt('MAX_TAGS_PER_RUN', {
   description: 'The most vocabulary entries scored in one run, so one transaction holds every write.',
 });
 
+export const DESCRIPTION_DAILY_LIMIT = defineInt('DESCRIPTION_DAILY_LIMIT', {
+  default: TAGGING_DEFAULTS.descriptionDailyLimit,
+  description: 'The most tag descriptions the vocabulary trigger builds for one reader in one UTC day.',
+});
+
 /**
  * How long a tagging run that failed for a passing reason (the model service
  * busy or down, the article text unreadable) keeps being retried by
@@ -105,6 +111,8 @@ export interface TaggingConfig {
   anyFitThreshold: number;
   /** At most this many vocabulary entries are scored in one run. */
   maxTagsPerRun: number;
+  /** At most this many descriptions are built by the trigger for one reader in a UTC day. */
+  descriptionDailyLimit: number;
 }
 
 /** A tagging param holds a value that the run cannot use. The message names the param. */
@@ -163,6 +171,10 @@ export function readTaggingConfig(): TaggingConfig {
     ANY_FIT_THRESHOLD.value() || TAGGING_DEFAULTS.anyFitThreshold
   );
   const maxTagsPerRun = positiveInt(MAX_TAGS_PER_RUN.name, MAX_TAGS_PER_RUN.value() || TAGGING_DEFAULTS.maxTagsPerRun);
+  const descriptionDailyLimit = positiveInt(
+    DESCRIPTION_DAILY_LIMIT.name,
+    DESCRIPTION_DAILY_LIMIT.value() || TAGGING_DEFAULTS.descriptionDailyLimit
+  );
   return {
     enabled: TAGGING_ENABLED.value(),
     model: JEV_MODEL.value() || TAGGING_DEFAULTS.model,
@@ -177,5 +189,6 @@ export function readTaggingConfig(): TaggingConfig {
     descriptionSourceArticles,
     anyFitThreshold,
     maxTagsPerRun,
+    descriptionDailyLimit,
   };
 }

@@ -674,7 +674,11 @@ A tag's description is built once, when its entry has none, from up to
 `DESCRIPTION_SOURCE_ARTICLES` of that reader's articles that carry the tag
 (their titles, URLs and short excerpts; no other reader's article). It is
 stored on the entry, where the tag's question reads it, and never rebuilt. A
-tag that no article carries yet gets no description. Each Gemini request logs a
+tag that no article carries yet gets no description. The trigger builds at most
+`DESCRIPTION_DAILY_LIMIT` descriptions for one reader in a UTC day (counted on
+the server-only `users/{uid}/tagging/descriptionBudget` doc); a build over it is
+`over_budget`, makes no call, and runs again on the next write of the entry or
+with the backfill, which is not limited. Each Gemini request logs a
 `gemini_call` line and each build a `tag_description_built` line (hashes and
 counts only, no tag name or text).
 
@@ -701,6 +705,7 @@ Settings (`cloud-functions/user-triggers/.env`; each has a default, see
 | `DESCRIPTION_SOURCE_ARTICLES` | `5` | Articles read to write a tag's description. |
 | `ANY_FIT_THRESHOLD` | `0.5` | Below this answer to "does any tag fit?", a new tag is proposed. |
 | `MAX_TAGS_PER_RUN` | `400` | Vocabulary entries scored in one run; the rest are counted as dropped. |
+| `DESCRIPTION_DAILY_LIMIT` | `50` | Descriptions the vocabulary trigger builds for one reader in a UTC day. |
 
 The three triggers that call TypeSafe or Gemini run at most 5 instances at once, and the tag trigger at most 10. A burst of events (the app's first vocabulary push, a backfill, an archive recovery pass) waits in the event queue instead of hitting the model rate limits, so tagging that burst takes longer.
 

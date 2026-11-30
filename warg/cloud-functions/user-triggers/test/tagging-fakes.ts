@@ -46,6 +46,7 @@ export function testConfig(overrides: Partial<TaggingConfig> = {}): TaggingConfi
     descriptionSourceArticles: TAGGING_DEFAULTS.descriptionSourceArticles,
     anyFitThreshold: 0.5,
     maxTagsPerRun: TAGGING_DEFAULTS.maxTagsPerRun,
+    descriptionDailyLimit: TAGGING_DEFAULTS.descriptionDailyLimit,
     ...overrides,
   };
 }

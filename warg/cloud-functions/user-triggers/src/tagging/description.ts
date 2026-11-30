@@ -15,6 +15,32 @@ import { TaggingRetryError } from './triggers.js';
  * vocabulary entry, where the tag's question reads it as its criterion.
  */
 
+/**
+ * `users/{uid}/tagging/descriptionBudget`: how many descriptions the trigger
+ * built for the reader on `day` (UTC, YYYY-MM-DD). Server-only: no rule lets
+ * the app read or write it.
+ */
+const BUDGET_COLLECTION = 'tagging';
+const BUDGET_DOC = 'descriptionBudget';
+
+/**
+ * Takes one description build from the reader's budget of the day. False when
+ * `limit` builds were already taken today, so a reader who creates entries
+ * without end cannot spend the Gemini key without end.
+ */
+async function takeDescriptionBudget(db: Firestore, uid: string, limit: number, nowMs: number): Promise<boolean> {
+  const ref = db.collection('users').doc(uid).collection(BUDGET_COLLECTION).doc(BUDGET_DOC);
+  const day = new Date(nowMs).toISOString().slice(0, 10);
+  return db.runTransaction(async (tx) => {
+    const data = (await tx.get(ref)).data();
+    const count = data?.['day'] === day && typeof data['count'] === 'number' ? data['count'] : 0;
+    if (count >= limit) return false;
+    // article-write-check: not-an-article (description budget)
+    tx.set(ref, { day, count: count + 1 });
+    return true;
+  });
+}
+
 /** How many tag docs the source query reads before the code-side checks. */
 const SOURCE_QUERY_LIMIT = 25;
 
@@ -126,7 +152,14 @@ export async function undescribedApprovedEntries(db: Firestore, uid: string): Pr
  * error (a Firestore error) is thrown.
  */
 export async function buildTagDescription(
-  input: { db: Firestore; uid: string; name: string; dryRun?: boolean },
+  input: {
+    db: Firestore;
+    uid: string;
+    name: string;
+    dryRun?: boolean;
+    /** Count the build against the reader's daily limit (the trigger; never the backfill). */
+    budgeted?: boolean;
+  },
   deps: DescriptionDeps
 ): Promise<DescriptionOutcome> {
   const { db, uid, name } = input;
@@ -153,6 +186,9 @@ export async function buildTagDescription(
   const sources = await findDescriptionSources(db, uid, name, config.descriptionSourceArticles);
   sourceArticleCount = sources.length;
   if (sources.length === 0) return done('no_sources');
+  if (input.budgeted && !(await takeDescriptionBudget(db, uid, config.descriptionDailyLimit, now()))) {
+    return done('over_budget');
+  }
 
   const callLog = { purpose: 'describe' as const, model: config.geminiModel };
   const request = buildDescriptionRequest(name, sources);
@@ -216,7 +252,7 @@ export async function handleVocabularyWritten(
   }
   if (!config.enabled) return undefined;
 
-  const result = await buildTagDescription({ db, uid: userId, name }, { ...deps, config: () => config });
+  const result = await buildTagDescription({ db, uid: userId, name, budgeted: true }, { ...deps, config: () => config });
   const now = deps.nowMs ?? Date.now;
   if (result.retryable && withinRetryWindow(eventTimeMs, now(), TAGGING_RETRY_WINDOW_MS)) {
     throw new TaggingRetryError('the tag description will be retried');
