@@ -104,8 +104,8 @@ class SuggestionActionsTest {
         coEvery { repository.approveSuggestion("a", "zig") } returns ZIG_APPROVED
         val vm = viewModel(dispatcher)
         val events = mutableListOf<ArticleListEvent>()
-        backgroundScope.launch { vm.state.collect {} }
-        backgroundScope.launch { vm.event.collect { events += it } }
+        backgroundScope.launch(dispatcher) { vm.state.collect {} }
+        backgroundScope.launch(dispatcher) { vm.event.collect { events += it } }
 
         vm.approveSuggestion("a", "zig")
         advanceUntilIdle()
@@ -126,8 +126,8 @@ class SuggestionActionsTest {
         coEvery { repository.dismissSuggestion("a", "ethics") } returns change
         val vm = viewModel(dispatcher)
         val events = mutableListOf<ArticleListEvent>()
-        backgroundScope.launch { vm.state.collect {} }
-        backgroundScope.launch { vm.event.collect { events += it } }
+        backgroundScope.launch(dispatcher) { vm.state.collect {} }
+        backgroundScope.launch(dispatcher) { vm.event.collect { events += it } }
 
         vm.dismissSuggestion("a", "ethics")
         advanceUntilIdle()
@@ -142,8 +142,8 @@ class SuggestionActionsTest {
         coEvery { repository.approveSuggestion("a", "zig") } returns null
         val vm = viewModel(dispatcher)
         val events = mutableListOf<ArticleListEvent>()
-        backgroundScope.launch { vm.state.collect {} }
-        backgroundScope.launch { vm.event.collect { events += it } }
+        backgroundScope.launch(dispatcher) { vm.state.collect {} }
+        backgroundScope.launch(dispatcher) { vm.event.collect { events += it } }
 
         vm.approveSuggestion("a", "zig")
         advanceUntilIdle()
@@ -162,7 +162,7 @@ class SuggestionActionsTest {
         online.value = false
         coEvery { repository.approveSuggestion("a", "zig") } returns ZIG_APPROVED
         val vm = viewModel(dispatcher)
-        backgroundScope.launch { vm.state.collect {} }
+        backgroundScope.launch(dispatcher) { vm.state.collect {} }
         advanceUntilIdle()
 
         vm.approveSuggestion("a", "zig")
@@ -177,7 +177,7 @@ class SuggestionActionsTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val vm = viewModel(dispatcher)
-        backgroundScope.launch { vm.state.collect {} }
+        backgroundScope.launch(dispatcher) { vm.state.collect {} }
 
         vocabulary.value = listOf(
             TagVocabularyEntry("zig", TagRow.PENDING, TagRow.AUTO, createdAt = 0, updatedAt = 0),
