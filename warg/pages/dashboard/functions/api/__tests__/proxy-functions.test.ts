@@ -1048,3 +1048,72 @@ describe('backfill proxy', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+// --- Tagging stats proxy ---
+
+describe('tagging-stats proxy', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const env = {
+    DASHBOARD_API_URL: 'https://dashboard-api.example.com',
+    DASHBOARD_API_KEY: 'dash-key',
+  };
+
+  const STATS = {
+    since: '2026-11-29T12:00:00.000Z',
+    windowHours: 24,
+    counts: { tagged: 7, failed: 2, skipped: 1 },
+    topFailureReasons: [{ reason: 'jev_unavailable', count: 2 }],
+  };
+
+  async function runTaggingStats() {
+    const { onRequestGet } = await import('../tagging-stats.js');
+    const request = createRequest('https://dashboard.example.com/api/tagging-stats');
+    // sdlc-debt: a partial Pages context, cast like the other cases of this file; a typed context builder would remove it.
+    return onRequestGet({ env, request, params: {} } as any);
+  }
+
+  it('forwards to the dashboard api with its key and returns the counts unchanged, uncached', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse(STATS));
+
+    const response = await runTaggingStats();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toEqual(STATS);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [input, init] = mockCall(fetchMock);
+    expect(String(input)).toBe('https://dashboard-api.example.com/stats/tagging');
+    expect(new Headers(init?.headers).get('X-Internal-API-Key')).toBe('dash-key');
+  });
+
+  it('answers 502 with a generic error when the dashboard api fails, and keeps its body out of the answer', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => errorResponse('secret upstream detail', 500));
+
+      const response = await runTaggingStats();
+      const text = await response.text();
+
+      expect(response.status).toBe(502);
+      expect(JSON.parse(text)).toEqual({ error: 'Tagging counts lookup failed' });
+      expect(text).not.toContain('secret upstream detail');
+      expect(JSON.stringify(error.mock.calls)).toContain('secret upstream detail');
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('answers 502 when the dashboard api returns no counts', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      jsonResponse({ since: STATS.since, topFailureReasons: [] })
+    );
+
+    const response = await runTaggingStats();
+
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: 'Dashboard API returned no tagging counts' });
+  });
+});
