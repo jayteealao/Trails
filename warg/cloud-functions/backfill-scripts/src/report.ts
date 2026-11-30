@@ -23,3 +23,8 @@ export async function writeJsonReport(path: string, data: unknown): Promise<void
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
 }
+
+/** A compact UTC time for report file names: `YYYYMMDDTHHMMSSZ`. */
+export function utcStamp(date: Date = new Date()): string {
+  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
