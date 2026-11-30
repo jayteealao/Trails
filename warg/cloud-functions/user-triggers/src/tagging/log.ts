@@ -156,3 +156,19 @@ export function logTaggingRun(fields: {
     duration_ms: fields.durationMs,
   });
 }
+
+/** Whether a manual tag of a reader created its vocabulary entry or found one. The name is hashed here and never logged. */
+export function logTagVocabularySeeded(fields: {
+  uid: string;
+  name: string;
+  source: 'article_tag';
+  outcome: 'created' | 'kept';
+}): void {
+  emit('INFO', {
+    event: 'tag_vocabulary_seeded',
+    uid_hash: uidHash(fields.uid),
+    tag_hash: tagHash(fields.name),
+    source: fields.source,
+    outcome: fields.outcome,
+  });
+}
