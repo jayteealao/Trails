@@ -5,6 +5,7 @@ import {
   TAGS_COLLECTION,
   TAG_VOCABULARY_COLLECTION,
   VOCABULARY_STATES,
+  isUsableTagName,
   tagDocId,
   type ArticleTagDoc,
   type TagVocabularyDoc,
@@ -123,11 +124,6 @@ export async function writeStatus(
 ): Promise<void> {
   // article-write-check: not-an-article (tagging status)
   await statusRef(db, uid, itemId).set(statusDoc(status, reason, at));
-}
-
-/** A name that can be part of a Firestore doc id: not empty, no slash, not `.` or `..`. */
-function isUsableTagName(name: string): boolean {
-  return name.trim() !== '' && !name.includes('/') && name !== '.' && name !== '..';
 }
 
 /** The reader's vocabulary: every entry with a usable name and state, at most `MAX_TAGS_PER_RUN`. */
