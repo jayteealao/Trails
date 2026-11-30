@@ -97,6 +97,7 @@ class LinkSaverTest {
             if ("backup" in failing) Result.failure(IllegalStateException("raw text")) else Result.success(Unit)
         }
         every { repository.syncToFirestore() } answers { call("sync") }
+        coEvery { repository.requestSummaryIfMissing(any()) } answers { call("summary"); true }
         coEvery { repository.delete(any()) } answers { call("delete ${firstArg<String>() == stored.get()!!.itemId}") }
     }
 
@@ -126,7 +127,7 @@ class LinkSaverTest {
 
         assertEquals(listOf(URL), requests)
         assertEquals(LinkSaveState(SavePhase.SAVED, "Page title"), save.state.value)
-        assertEquals(listOf("details", "backup", "sync"), calls)
+        assertEquals(listOf("details", "summary", "backup", "sync"), calls)
         assertEquals(URL, stored.get()!!.givenUrl)
     }
 
@@ -158,7 +159,7 @@ class LinkSaverTest {
             assertEquals("Shared title", givenTitle)
         }
         assertEquals(LinkSaveState(SavePhase.SAVED, "Shared title"), save.state.value)
-        assertEquals(listOf("backup", "sync"), calls)
+        assertEquals(listOf("summary", "backup", "sync"), calls)
     }
 
     @Test
@@ -169,7 +170,18 @@ class LinkSaverTest {
         idle()
 
         assertEquals(LinkSaveState(SavePhase.SAVED, "Shared title"), save.state.value)
-        assertEquals(listOf("details", "backup", "sync"), calls)
+        assertEquals(listOf("details", "summary", "backup", "sync"), calls)
+    }
+
+    @Test
+    fun aFailedSummaryRequest_stillBacksUpAndSyncs_andKeepsThePhase() = test {
+        failing = setOf("summary")
+        val save = saver.save(SharedLink(URL, "Shared title"))
+        save.await(SavePhase.SAVED)
+        idle()
+
+        assertEquals(SavePhase.SAVED, save.state.value.phase)
+        assertEquals(listOf("details", "summary", "backup", "sync"), calls)
     }
 
     @Test
@@ -193,7 +205,7 @@ class LinkSaverTest {
         idle()
 
         assertEquals(SavePhase.ALREADY_SAVED, save.state.value.phase)
-        assertEquals(listOf("details", "backup", "sync"), calls)
+        assertEquals(listOf("details", "summary", "backup", "sync"), calls)
     }
 
     @Test
@@ -241,7 +253,7 @@ class LinkSaverTest {
         pageMayAnswer.countDown()
         idle()
 
-        assertEquals(listOf("details", "backup", "sync"), calls)
+        assertEquals(listOf("details", "summary", "backup", "sync"), calls)
     }
 
     private companion object {

@@ -103,6 +103,8 @@ class DefaultLinkSaver @Inject constructor(
             attempt("show the stored title") { showStoredTitle(itemId) }
             attempt("read the page") { refreshArticleDetails(repository, unfurlers.get(), itemId) }
             attempt("show the stored title") { showStoredTitle(itemId) }
+            // After the page read, which stores the page's own description when it has one.
+            attempt("ask for a summary") { repository.requestSummaryIfMissing(itemId) }
             attempt("back up the article") { repository.backupArticleNow(itemId).getOrThrow() }
             attempt("start the sync") { repository.syncToFirestore() }
         }
