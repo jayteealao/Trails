@@ -9,6 +9,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -56,6 +58,10 @@ sealed interface TagChipKind {
     /** The chip that opens the tag sheet to add a tag. */
     data object Add : TagChipKind
 }
+
+/** Whether a tap puts the tag on or takes it off (the sheet's chips), rather than opening something. */
+private val TagChipKind.toggles: Boolean
+    get() = this is TagChipKind.Selected || this == TagChipKind.Available
 
 private val ChipShape = RoundedCornerShape(8.dp)
 private const val ColourMillis = 150
@@ -110,94 +116,118 @@ fun TagChip(
         null
     }
 
+    val chipModifier = Modifier
+        .drawBehind {
+            val corner = CornerRadius(8.dp.toPx())
+            if (dash.alpha > 0f) {
+                val stroke = 1.dp.toPx()
+                drawRoundRect(
+                    color = dash,
+                    topLeft = Offset(stroke / 2, stroke / 2),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    cornerRadius = corner,
+                    style = Stroke(
+                        width = stroke,
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(4.dp.toPx(), 3.dp.toPx()),
+                            0f,
+                        ),
+                    ),
+                )
+            }
+            if (focused) {
+                val ring = 2.dp.toPx()
+                drawRoundRect(
+                    color = focusRing,
+                    topLeft = Offset(ring / 2, ring / 2),
+                    size = Size(size.width - ring, size.height - ring),
+                    cornerRadius = corner,
+                    style = Stroke(width = ring),
+                )
+            }
+        }
+        .then(
+            if (description != null) {
+                Modifier.semantics { contentDescription = description }
+            } else {
+                Modifier
+            },
+        )
+    val chipLabel: @Composable () -> Unit = {
+        if (kind != TagChipKind.Add) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    val leadingIcon: (@Composable () -> Unit)? = if (kind == TagChipKind.Add) {
+        {
+            Icon(
+                painter = painterResource(id = R.drawable.add_24px),
+                contentDescription = "Add tag",
+                tint = colors.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    } else {
+        null
+    }
+    val trailingIcon: (@Composable () -> Unit)? = if (kind is TagChipKind.Selected && kind.auto) {
+        {
+            Icon(
+                painter = painterResource(id = R.drawable.auto_awesome_24px),
+                contentDescription = "added automatically",
+                tint = colors.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    } else {
+        null
+    }
+
     // The outer box keeps the 48 dp touch target in the layout; the chip inside is drawn at 32 dp,
     // so the dashed outline and the focus ring follow the drawn chip, not the touch area.
     Box(modifier.minimumInteractiveComponentSize()) {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-            FilterChip(
-                selected = filled,
-                onClick = onClick,
-                label = {
-                    if (kind != TagChipKind.Add) {
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                modifier = Modifier
-                    .drawBehind {
-                        val corner = CornerRadius(8.dp.toPx())
-                        if (dash.alpha > 0f) {
-                            val stroke = 1.dp.toPx()
-                            drawRoundRect(
-                                color = dash,
-                                topLeft = Offset(stroke / 2, stroke / 2),
-                                size = Size(size.width - stroke, size.height - stroke),
-                                cornerRadius = corner,
-                                style = Stroke(
-                                    width = stroke,
-                                    pathEffect = PathEffect.dashPathEffect(
-                                        floatArrayOf(4.dp.toPx(), 3.dp.toPx()),
-                                        0f,
-                                    ),
-                                ),
-                            )
-                        }
-                        if (focused) {
-                            val ring = 2.dp.toPx()
-                            drawRoundRect(
-                                color = focusRing,
-                                topLeft = Offset(ring / 2, ring / 2),
-                                size = Size(size.width - ring, size.height - ring),
-                                cornerRadius = corner,
-                                style = Stroke(width = ring),
-                            )
-                        }
-                    }
-                    .then(
-                        if (description != null) {
-                            Modifier.semantics { contentDescription = description }
-                        } else {
-                            Modifier
-                        },
+            if (kind.toggles) {
+                // The sheet's chips put a tag on or take it off: a toggle, announced with its state.
+                FilterChip(
+                    selected = filled,
+                    onClick = onClick,
+                    label = chipLabel,
+                    modifier = chipModifier,
+                    leadingIcon = leadingIcon,
+                    trailingIcon = trailingIcon,
+                    shape = ChipShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = container,
+                        labelColor = label,
+                        selectedContainerColor = container,
+                        selectedLabelColor = label,
                     ),
-                leadingIcon = if (kind == TagChipKind.Add) {
-                    {
-                        Icon(
-                            painter = painterResource(id = R.drawable.add_24px),
-                            contentDescription = "Add tag",
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                } else {
-                    null
-                },
-                trailingIcon = if (kind is TagChipKind.Selected && kind.auto) {
-                    {
-                        Icon(
-                            painter = painterResource(id = R.drawable.auto_awesome_24px),
-                            contentDescription = "added automatically",
-                            tint = colors.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                } else {
-                    null
-                },
-                shape = ChipShape,
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = container,
-                    labelColor = label,
-                    selectedContainerColor = container,
-                    selectedLabelColor = label,
-                ),
-                border = border,
-                interactionSource = interactionSource,
-            )
+                    border = border,
+                    interactionSource = interactionSource,
+                )
+            } else {
+                // The list's chips open the tag sheet or a menu: a button, with no checked state.
+                AssistChip(
+                    onClick = onClick,
+                    label = chipLabel,
+                    modifier = chipModifier,
+                    leadingIcon = leadingIcon,
+                    trailingIcon = trailingIcon,
+                    shape = ChipShape,
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = container,
+                        labelColor = label,
+                    ),
+                    border = border,
+                    interactionSource = interactionSource,
+                )
+            }
         }
     }
 }
