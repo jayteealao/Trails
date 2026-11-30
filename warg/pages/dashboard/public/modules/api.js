@@ -8,6 +8,7 @@ import { CONFIG } from './state.js';
  * @typedef {{ requestId: string, url: string, domain: string, createdAt: string, updatedAt: string, lastEventTs: string|null, terminal: boolean, errorCount: number, stage: string|null, manifestR2Key: string|null, diagnostics?: RequestDiagnostics }} RequestSummary
  * @typedef {{ requestId: string, url: string, createdAt: string, derived?: { stage?: string }, events?: Array<Object>, artifacts?: Array<Object> }} RequestDetail
  * @typedef {{ total: number, byStage: Record<string, number>, successRate: number, failureRate: number, activeCount: number, stuckCount: number, recentActivity: { last1h: number, last24h: number }, topDomains: Array<{domain: string, count: number}>, recentFailures: Array<{requestId: string, url: string, createdAt: string}> }} StatsResponse
+ * @typedef {{ since: string, windowHours: number, counts: { tagged: number, failed: number, skipped: number }, topFailureReasons: Array<{reason: string, count: number}> }} TaggingStatsResponse
  * @typedef {{ status?: string, search?: string }} ArticleFilters
  * @typedef {{ page: number, limit: number, total?: number, hasMore?: boolean, cursors?: Record<number, string> }} ArticlePagination
  */
@@ -87,6 +88,11 @@ export async function fetchRequestDetail(requestId) {
 /** @returns {Promise<StatsResponse>} */
 export async function fetchStats() {
   return apiRequest('/stats');
+}
+
+/** Tagging outcomes of the last 24 hours. @returns {Promise<TaggingStatsResponse>} */
+export async function fetchTaggingStats() {
+  return apiRequest('/tagging-stats');
 }
 
 /** @returns {Promise<any>} */
