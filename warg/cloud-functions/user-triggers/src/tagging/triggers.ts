@@ -2,7 +2,14 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { TAGGING_COLLECTION, TAGGING_STATUS_DOC } from '@warg/shared/tag-contract';
 import { withinRetryWindow } from '../handler.js';
 import { TAGGING_RETRY_WINDOW_MS } from './config.js';
-import { logTagVocabularySeeded, logTaggingRetryExhausted, logTaggingScheduled, type TaggingTrigger } from './log.js';
+import {
+  logTagVocabularySeeded,
+  logTaggingRetryExhausted,
+  logTaggingRun,
+  logTaggingScheduled,
+  redactDetail,
+  type TaggingTrigger,
+} from './log.js';
 import { emptyUsage, runTagging, writeStatus, type TaggingDeps, type TaggingOutcome } from './run.js';
 import { ensureApprovedEntries, manualTagApplied } from './vocabulary-seed.js';
 
@@ -74,12 +81,28 @@ async function tagSaver(
     return { uid, itemId, result: 'already_tagged' };
   }
   logTaggingScheduled({ itemId, uid, trigger, scheduled: true });
+  const attempt = sinceEvent ? 2 : 1;
+  const started = (deps.nowMs ?? Date.now)();
   try {
-    const result = await runTagging({ db, uid, itemId, sharedArticle, trigger, attempt: sinceEvent ? 2 : 1 }, deps);
+    const result = await runTagging({ db, uid, itemId, sharedArticle, trigger, attempt }, deps);
     return { uid, itemId, result };
   } catch (error) {
-    console.error(`[tagging] ${itemId}: the run failed`, error);
     const counts = { vocabSize: 0, vocabDropped: 0, pendingCount: 0, appliedCount: 0, suggestedCount: 0, tombstonedSkipped: 0 };
+    // The same wide event as every other run, so a query on failed runs finds a
+    // thrown one too; the detail has no uid or tag name.
+    logTaggingRun({
+      itemId,
+      uid,
+      trigger,
+      outcome: 'failed',
+      reason: 'run_error',
+      attempt,
+      ...counts,
+      geminiCalled: false,
+      durationMs: (deps.nowMs ?? Date.now)() - started,
+      retryable: true,
+      detail: redactDetail(error),
+    });
     return {
       uid,
       itemId,
