@@ -308,8 +308,6 @@ class FirestoreSyncManagerTest {
         manager.performFullSync()
 
         assertEquals(listOf("kotlin"), stored.captured.map { it.tag })
-        coVerify(exactly = 0) { articleDao.deleteAllTagsForArticle(any()) }
-        coVerify(exactly = 0) { articleDao.deleteArticleTag(any(), any()) }
     }
 
     // ---- Conflict resolution (pure function, via reflection) ---------------
