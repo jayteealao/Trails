@@ -345,12 +345,40 @@ interface ArticleDao {
     @Query("UPDATE tag_vocabulary SET pendingPush = 0 WHERE name = :name AND updatedAt = :updatedAt")
     suspend fun clearVocabularyPendingIfUnchanged(name: String, updatedAt: Long)
 
+    /**
+     * How many vocabulary entries still wait for a push with a change time at or before [at]:
+     * the seeded entries of the upgrade that are not sent yet, when [at] is the seed time.
+     */
+    @Query("SELECT COUNT(*) FROM tag_vocabulary WHERE pendingPush = 1 AND updatedAt <= :at")
+    suspend fun countPendingVocabularyAtOrBefore(at: Long): Int
+
+    /**
+     * Take the server's entry [remote] for [name] in place of the local one, not pending a push,
+     * only while the local entry is still pending with the sent version [updatedAt]. With no
+     * readable server entry it only clears the push mark. A change made on this phone since the
+     * send is kept as it is.
+     */
+    @Transaction
+    suspend fun takeRemoteVocabularyIfUnchanged(name: String, updatedAt: Long, remote: TagVocabularyEntry?) {
+        val local = getVocabularyEntry(name) ?: return
+        if (!local.pendingPush || local.updatedAt != updatedAt) return
+        if (remote != null) {
+            upsertVocabulary(listOf(remote.copy(name = name, pendingPush = false)))
+        } else {
+            clearVocabularyPendingIfUnchanged(name, updatedAt)
+        }
+    }
+
     /** The stored position of the pull [name]; null before its first pull. */
     @Query("SELECT value FROM sync_cursor WHERE name = :name")
     suspend fun getCursor(name: String): Long?
 
     @Upsert
     suspend fun setCursor(cursor: SyncCursor)
+
+    /** Forget the stored position [name]. */
+    @Query("DELETE FROM sync_cursor WHERE name = :name")
+    suspend fun deleteCursor(name: String)
 
     /** Live articles added after [since], newest first, at most [limit]: the articles the tag pull reads. */
     @Query("SELECT itemId FROM article WHERE deleted_at IS NULL AND timeAdded > :since ORDER BY timeAdded DESC LIMIT :limit")
