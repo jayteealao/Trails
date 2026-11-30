@@ -281,8 +281,7 @@ class MigrationTest {
             assertTrue("index_article_tags_tag" in db.texts("SELECT name FROM pragma_index_list('article_tags')"))
             // Version 12: the tag is applied and manual, and the live article's tag is in the vocabulary.
             assertEquals(listOf("applied|manual"), db.texts("SELECT state || '|' || origin FROM article_tags WHERE itemId = 'a1'"))
-            assertEquals(listOf("garden"), db.texts("SELECT name FROM tag_vocabulary"))
-
+            assertEquals(listOf("garden"), db.texts("SELECT name FROM tag_vocabulary"))
             assertEquals(2L, db.long("SELECT COUNT(*) FROM article_fts_docsize"))
         }
     }
