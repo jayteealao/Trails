@@ -64,7 +64,12 @@ private val TagChipKind.toggles: Boolean
     get() = this is TagChipKind.Selected || this == TagChipKind.Available
 
 private val ChipShape = RoundedCornerShape(8.dp)
-private const val ColourMillis = 150
+/**
+ * The one tag motion: an approved chip crossfades its fill and outline, and a dismissed chip fades
+ * and collapses its width, both over 150 ms with standard easing.
+ */
+internal const val TagMotionMillis = 150
+internal val TagMotionEasing = FastOutSlowInEasing
 
 /**
  * One tag as a chip, for the list rows and the tag sheet alike, so both draw a tag the same way.
@@ -87,7 +92,7 @@ fun TagChip(
 ) {
     val colors = MaterialTheme.colorScheme
     val filled = kind is TagChipKind.Applied || kind is TagChipKind.Selected
-    val fade = tween<Color>(ColourMillis, easing = FastOutSlowInEasing)
+    val fade = tween<Color>(TagMotionMillis, easing = TagMotionEasing)
     val container by animateColorAsState(
         targetValue = when {
             filled -> colors.primary.copy(alpha = 0.16f)

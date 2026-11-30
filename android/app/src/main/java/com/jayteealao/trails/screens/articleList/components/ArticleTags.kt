@@ -2,7 +2,6 @@ package com.jayteealao.trails.screens.articleList.components
 
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -29,8 +28,6 @@ import com.jayteealao.trails.screens.theme.TrailsTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-
-private const val MotionMillis = 150
 
 /**
  * The tag row of a list item: the applied tags, then the backend's suggestions as dashed chips,
@@ -69,8 +66,9 @@ fun TagSection(
     val shown = slots.arrange(names)
     val reducedMotion = rememberReducedMotion()
     val exit = remember(reducedMotion) {
-        val fade = fadeOut(tween(MotionMillis, easing = FastOutSlowInEasing))
-        if (reducedMotion) fade else fade + shrinkHorizontally(tween(MotionMillis, easing = FastOutSlowInEasing))
+        // The width collapse closes the gap the chip leaves; with reduced motion the row reflows.
+        val fade = fadeOut(tween(TagMotionMillis, easing = TagMotionEasing))
+        if (reducedMotion) fade else fade + shrinkHorizontally(tween(TagMotionMillis, easing = TagMotionEasing))
     }
     FlowRow(
         modifier = modifier.wrapContentHeight(),
