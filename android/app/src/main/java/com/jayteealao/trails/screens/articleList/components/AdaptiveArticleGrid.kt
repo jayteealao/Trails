@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,6 +52,7 @@ fun AdaptiveArticleGrid(
     onOpenTagManagement: (ArticleItem) -> Unit,
     useCardLayout: Boolean,
     modifier: Modifier = Modifier,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val useGridLayout = shouldUseGridLayout()
 
@@ -61,7 +63,8 @@ fun AdaptiveArticleGrid(
             onSelectArticle = onSelectArticle,
             onOpenTagManagement = onOpenTagManagement,
             useCardLayout = useCardLayout,
-            modifier = modifier
+            modifier = modifier,
+            footer = footer,
         )
     } else {
         ArticleList(
@@ -70,7 +73,8 @@ fun AdaptiveArticleGrid(
             onSelectArticle = onSelectArticle,
             onOpenTagManagement = onOpenTagManagement,
             useCardLayout = useCardLayout,
-            modifier = modifier
+            modifier = modifier,
+            footer = footer,
         )
     }
 }
@@ -121,6 +125,7 @@ private fun ArticleGrid(
     onOpenTagManagement: (ArticleItem) -> Unit,
     useCardLayout: Boolean,
     modifier: Modifier = Modifier,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val gridState = rememberLazyGridState()
 
@@ -155,6 +160,9 @@ private fun ArticleGrid(
                     )
                 }
             }
+            if (footer != null) {
+                item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
+            }
         }
     }
 }
@@ -171,6 +179,7 @@ private fun ArticleList(
     onOpenTagManagement: (ArticleItem) -> Unit,
     useCardLayout: Boolean,
     modifier: Modifier = Modifier,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
 
@@ -208,6 +217,9 @@ private fun ArticleList(
                         )
                     )
                 }
+            }
+            if (footer != null) {
+                item(key = "footer") { footer() }
             }
         }
     }

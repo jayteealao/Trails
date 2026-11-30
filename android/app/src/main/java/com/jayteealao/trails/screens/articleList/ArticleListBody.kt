@@ -107,7 +107,7 @@ private fun emptyHome(library: LibraryState): ArticleListBody {
         load == LibraryLoad.Loading -> ArticleListBody.Loading
         !library.signedIn -> ArticleListBody.Message(
             icon = ListNoticeIcon.BOOK,
-            title = "Your library starts here",
+            title = "Nothing saved yet",
             text = "In any app, share a link and choose Trails. Sign in to bring back articles you saved before.",
             actions = listOf(ListAction.SIGN_IN),
         )
@@ -127,8 +127,8 @@ private fun emptyHome(library: LibraryState): ArticleListBody {
         )
         else -> ArticleListBody.Message(
             icon = ListNoticeIcon.BOOK,
-            title = "Your library starts here",
-            text = "In any app, share a link and choose Trails. The article waits here, ready to read offline.",
+            title = "Nothing saved yet",
+            text = "Share a link to Trails from any app. It is archived, and tagged with your own tags, in the background.",
         )
     }
 }

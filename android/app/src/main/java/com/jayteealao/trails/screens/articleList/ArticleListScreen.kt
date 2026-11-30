@@ -54,7 +54,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -62,6 +66,8 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.jayteealao.trails.R
 import com.jayteealao.trails.data.models.ArticleItem
+import com.jayteealao.trails.screens.articleDetail.ArchiveRow
+import com.jayteealao.trails.screens.articleDetail.ArchiveStatusRow
 import com.jayteealao.trails.screens.articleDetail.ReaderNoticeIcons
 import com.jayteealao.trails.screens.articleList.actions.ArticleActionsSheet
 import com.jayteealao.trails.screens.articleList.components.AdaptiveArticleGrid
@@ -397,28 +403,75 @@ internal fun ArticleListScreenContent(
         refresh = lazyItems.loadState.refresh,
         library = state.library,
     )
-    if (body == ArticleListBody.Rows) {
-        AdaptiveArticleGrid(
-            lazyItems = lazyItems,
-            viewStore = viewStore,
-            onSelectArticle = onSelectArticle,
-            onOpenTagManagement = onOpenTagManagement,
-            useCardLayout = useCardLayout
-        )
-    } else {
-        ArticleListBodyView(
-            body = body,
-            onAction = { action ->
-                when (action) {
-                    ListAction.RETRY_LIST -> lazyItems.retry()
-                    ListAction.RETRY_LIBRARY -> viewStore.action { retryLibrary() }
-                    ListAction.RETRY_TAGS -> viewStore.action { retryTags() }
-                    ListAction.SIGN_IN -> onSignIn()
-                    ListAction.OPEN_SETTINGS -> onOpenSettings()
-                }
-            },
-        )
+    Column(Modifier.fillMaxSize()) {
+        // Offline is one understated line above the list, never a dialog.
+        if (state.offline) {
+            ArchiveStatusRow(
+                row = ArchiveRow(
+                    words = if (state.changedOffline) SAVED_OFFLINE else OFFLINE,
+                    isError = false,
+                    canRetry = false,
+                    offline = true,
+                ),
+                onRetry = {},
+            )
+        }
+        if (body == ArticleListBody.Rows) {
+            // Once the reader has reviewed suggestions and no loaded row has one left, the list
+            // ends with a quiet line that says so.
+            val nothingLeft = state.reviewed &&
+                lazyItems.itemSnapshotList.none { it?.suggestedTags?.isNotEmpty() == true }
+            AdaptiveArticleGrid(
+                lazyItems = lazyItems,
+                viewStore = viewStore,
+                onSelectArticle = onSelectArticle,
+                onOpenTagManagement = onOpenTagManagement,
+                useCardLayout = useCardLayout,
+                footer = if (nothingLeft) {
+                    { NoSuggestionsLeft() }
+                } else {
+                    null
+                },
+            )
+        } else {
+            ArticleListBodyView(
+                body = body,
+                onAction = { action ->
+                    when (action) {
+                        ListAction.RETRY_LIST -> lazyItems.retry()
+                        ListAction.RETRY_LIBRARY -> viewStore.action { retryLibrary() }
+                        ListAction.RETRY_TAGS -> viewStore.action { retryTags() }
+                        ListAction.SIGN_IN -> onSignIn()
+                        ListAction.OPEN_SETTINGS -> onOpenSettings()
+                    }
+                },
+            )
+        }
     }
+}
+
+/** The offline line of the list. */
+internal const val OFFLINE = "Offline. Tags and suggestions will update when you're back online."
+
+/** The offline line of the list after a tag change made offline. */
+internal const val SAVED_OFFLINE = "Saved on this phone. It will sync when you're back online."
+
+/** The quiet line at the end of the list when no suggestion is left to review. */
+internal const val NO_SUGGESTIONS_LEFT = "No suggestions left to review."
+
+/** The quiet line at the end of the list, read out politely when it appears. */
+@Composable
+private fun NoSuggestionsLeft() {
+    Text(
+        text = NO_SUGGESTIONS_LEFT,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 24.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 /** The skeleton or the notice of [body], in the place of the list. */

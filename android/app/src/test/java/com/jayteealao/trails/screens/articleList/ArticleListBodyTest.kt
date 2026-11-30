@@ -107,7 +107,7 @@ class ArticleListBodyTest {
     @Test
     fun home_notSignedIn_saysHowToSave_andOffersSignIn() {
         val message = message()
-        assertEquals("Your library starts here", message.title)
+        assertEquals("Nothing saved yet", message.title)
         assertEquals(
             "In any app, share a link and choose Trails. Sign in to bring back articles you saved before.",
             message.text,
@@ -119,9 +119,9 @@ class ArticleListBodyTest {
     @Test
     fun home_signedIn_saysHowToSave_withNoSignIn() {
         val message = message(library = signedIn)
-        assertEquals("Your library starts here", message.title)
+        assertEquals("Nothing saved yet", message.title)
         assertEquals(
-            "In any app, share a link and choose Trails. The article waits here, ready to read offline.",
+            "Share a link to Trails from any app. It is archived, and tagged with your own tags, in the background.",
             message.text,
         )
         assertEquals(emptyList<ListAction>(), message.actions)

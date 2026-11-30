@@ -120,7 +120,7 @@ class ArticleListStatesTest {
     fun noArticles_saysHowToSave_andSignInOpensTheRoute() {
         show()
 
-        rule.onNodeWithText("Your library starts here", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Nothing saved yet", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText("share a link and choose Trails", substring = true, useUnmergedTree = true)
             .assertIsDisplayed()
         rule.onNodeWithTag(ArticleListTestTags.LIST_ROOT).assertIsDisplayed()
@@ -263,7 +263,7 @@ class ArticleListStatesTest {
         const val ARCHIVED = "Article archived"
         const val DELETED = "Article deleted"
         const val WAIT_MILLIS = 5_000L
-        val NOTICES = listOf("Your library starts here", "No favourites yet", "Nothing archived yet")
+        val NOTICES = listOf("Nothing saved yet", "No favourites yet", "Nothing archived yet")
         val ROW = ArticleItem(itemId = "a", title = "A river in winter", url = "https://example.com/a")
     }
 }
