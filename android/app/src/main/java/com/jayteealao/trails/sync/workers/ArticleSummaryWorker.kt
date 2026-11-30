@@ -19,15 +19,42 @@ import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+
+/** Query parameters that carry a credential or a signature; a link with one stays on the phone. */
+private val SECRET_QUERY_PARAMS = setOf(
+    "token", "access_token", "auth", "key", "api_key", "apikey", "sig", "signature", "password",
+    "x-amz-signature", "x-goog-signature", "x-amz-credential", "x-goog-credential",
+)
+
+/**
+ * Whether [url] may be sent to the summary model, whose URL tool fetches the page: only a public
+ * http(s) address, with no user name or password, no credential or signature in its query, and
+ * not a local or private host. Anything else is never summarized in the background.
+ */
+internal fun isSummarizableUrl(url: String): Boolean {
+    val parsed = url.toHttpUrlOrNull() ?: return false
+    if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+    if (parsed.queryParameterNames.any { it.lowercase() in SECRET_QUERY_PARAMS }) return false
+    val host = parsed.host.lowercase()
+    if (host == "localhost" || host.endsWith(".local") || host.endsWith(".internal") || !host.contains('.')) return false
+    val octets = host.split('.').mapNotNull { it.toIntOrNull() }
+    if (octets.size == 4) {
+        val (a, b) = octets
+        if (a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254)) return false
+    }
+    return !host.contains(':') // An IPv6 literal is never a public article address here.
+}
 
 /**
  * Writes the on-device summary of one saved article that has no excerpt, in the background after
  * the save, so the excerpt appears under the article with no action of the reader.
  *
- * The job skips an article that is gone, deleted, has no address or already has an excerpt. A
+ * The job skips an article that is gone, deleted, has no address or already has an excerpt, and
+ * one whose address must not leave the phone (see [isSummarizableUrl]). A
  * failed or empty answer retries with backoff, while a network is connected, and gives up after
  * [MAX_SUMMARY_ATTEMPTS] runs; the article then stays as it is, and nothing is shown to the reader.
  * Each outcome logs one `summary_job` line with the article id only.
@@ -49,7 +76,9 @@ class ArticleSummaryWorker @AssistedInject constructor(
         try {
             val article = articleRepository.getArticleById(itemId)
             val url = article?.let { it.url?.takeIf(String::isNotBlank) ?: it.givenUrl }
-            if (article == null || article.deletedAt != null || url.isNullOrBlank() || !article.excerpt.isNullOrBlank()) {
+            if (article == null || article.deletedAt != null || url.isNullOrBlank() || !article.excerpt.isNullOrBlank() ||
+                !isSummarizableUrl(url)
+            ) {
                 Timber.d("summary_job skipped %s", itemId)
                 return@withContext Result.success()
             }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -153,6 +154,9 @@ class ArticleSummaryWorkerTest {
             "has an excerpt" to article(excerpt = "The page's description"),
             "deleted" to article(deletedAt = 2_000),
             "no address" to article(url = null),
+            "a signed link" to article(url = "https://example.com/doc?token=abc"),
+            "a private host" to article(url = "http://192.168.1.4/notes"),
+            "not http" to article(url = "file:///sdcard/a.html"),
         )
         for ((name, case) in cases) {
             store(case)
@@ -161,6 +165,22 @@ class ArticleSummaryWorkerTest {
         assertEquals("unknown id", ListenableWorker.Result.success(), run(itemId = "unknown"))
 
         coVerify(exactly = 0) { gemini.fetchArticleSummary(any()) }
+    }
+
+    @Test
+    fun onlyPublicHttpAddressesWithNoCredential_areSummarizable() {
+        assertTrue(isSummarizableUrl("https://example.com/post?id=4"))
+        assertTrue(isSummarizableUrl("http://news.example.org/a"))
+        listOf(
+            "https://user:pw@example.com/a",
+            "https://example.com/a?Signature=x",
+            "https://example.com/a?X-Amz-Signature=x",
+            "http://localhost:8080/a",
+            "http://intranet/a",
+            "http://10.0.0.2/a",
+            "http://printer.local/a",
+            "ftp://example.com/a",
+        ).forEach { assertFalse(it, isSummarizableUrl(it)) }
     }
 
     @Test
