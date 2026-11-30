@@ -98,6 +98,14 @@ private fun ArticleListItemWithActions(
         tags = viewStore.state.tags,
         onAction = { action, item -> viewStore.action { runAction(action, item) } },
         onLongPress = { item -> viewStore.action { openActions(item) } },
+        suggestedTags = article.suggestedTags,
+        pendingTags = viewStore.state.pendingTags,
+        failedSuggestion = viewStore.state.failedSuggestion
+            ?.takeIf { it.itemId == article.itemId }
+            ?.tag,
+        onApprove = { tag -> viewStore.action { approveSuggestion(article.itemId, tag) } },
+        onDismiss = { tag -> viewStore.action { dismissSuggestion(article.itemId, tag) } },
+        onClearSuggestionError = { viewStore.action { clearSuggestionError() } },
     )
 }
 

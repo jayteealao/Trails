@@ -58,6 +58,12 @@ fun <S : Any, E : Any, VM : Store<S, E>> ArticleContent(
     modifier: Modifier = Modifier,
     onAction: (ArticleAction, ArticleItem) -> Unit = { _, _ -> },
     onLongPress: (ArticleItem) -> Unit = {},
+    suggestedTags: List<String> = emptyList(),
+    pendingTags: Set<String> = emptySet(),
+    failedSuggestion: String? = null,
+    onApprove: (String) -> Unit = {},
+    onDismiss: (String) -> Unit = {},
+    onClearSuggestionError: () -> Unit = {},
 ) {
     val isRead = article.isRead
     val isFavorite = article.favorite
@@ -174,11 +180,14 @@ fun <S : Any, E : Any, VM : Store<S, E>> ArticleContent(
             )
         }
         TagSection(
-            tagStates = tagStates,
-            onTagToggle = { _, _ ->
-                // Tag management removed from article list - use dedicated tag management screen
-            },
-            onAddTag = showAddTagDialog,
+            applied = remember(tagStates) { tagStates.filterValues { it }.keys.sorted() },
+            suggested = suggestedTags,
+            onOpenSheet = showAddTagDialog,
+            pending = pendingTags,
+            onApprove = onApprove,
+            onDismiss = onDismiss,
+            failed = failedSuggestion,
+            onClearError = onClearSuggestionError,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 4.dp)

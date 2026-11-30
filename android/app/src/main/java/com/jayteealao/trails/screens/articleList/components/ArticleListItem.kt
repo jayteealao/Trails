@@ -53,6 +53,12 @@ fun <S : Any, E : Any, VM : Store<S, E>> ArticleListItem(
     tags: List<String> = emptyList(),
     onAction: (ArticleAction, ArticleItem) -> Unit = { _, _ -> },
     onLongPress: (ArticleItem) -> Unit = {},
+    suggestedTags: List<String> = emptyList(),
+    pendingTags: Set<String> = emptySet(),
+    failedSuggestion: String? = null,
+    onApprove: (String) -> Unit = {},
+    onDismiss: (String) -> Unit = {},
+    onClearSuggestionError: () -> Unit = {},
 ) {
     var isFavorite by remember(article.itemId) { mutableStateOf(article.favorite) }
     var animationTrigger by remember(article.itemId) { mutableStateOf(0) }
@@ -164,6 +170,12 @@ fun <S : Any, E : Any, VM : Store<S, E>> ArticleListItem(
                 showAddTagDialog = onOpenTagManagement,
                 onAction = act,
                 onLongPress = onLongPress,
+                suggestedTags = suggestedTags,
+                pendingTags = pendingTags,
+                failedSuggestion = failedSuggestion,
+                onApprove = onApprove,
+                onDismiss = onDismiss,
+                onClearSuggestionError = onClearSuggestionError,
             )
 
         } else {
@@ -182,6 +194,12 @@ fun <S : Any, E : Any, VM : Store<S, E>> ArticleListItem(
                     .wrapContentHeight(),
                 onAction = act,
                 onLongPress = onLongPress,
+                suggestedTags = suggestedTags,
+                pendingTags = pendingTags,
+                failedSuggestion = failedSuggestion,
+                onApprove = onApprove,
+                onDismiss = onDismiss,
+                onClearSuggestionError = onClearSuggestionError,
             )
         }
     }
@@ -199,6 +217,12 @@ fun <S : Any, E : Any, VM : Store<S, E>> ArticleItemCardStyle(
     showAddTagDialog: () -> Unit,
     onAction: (ArticleAction, ArticleItem) -> Unit = { _, _ -> },
     onLongPress: (ArticleItem) -> Unit = {},
+    suggestedTags: List<String> = emptyList(),
+    pendingTags: Set<String> = emptySet(),
+    failedSuggestion: String? = null,
+    onApprove: (String) -> Unit = {},
+    onDismiss: (String) -> Unit = {},
+    onClearSuggestionError: () -> Unit = {},
 ) {
     Card(
         modifier = Modifier
@@ -226,6 +250,12 @@ fun <S : Any, E : Any, VM : Store<S, E>> ArticleItemCardStyle(
                 .padding(12.dp),
             onAction = onAction,
             onLongPress = onLongPress,
+            suggestedTags = suggestedTags,
+            pendingTags = pendingTags,
+            failedSuggestion = failedSuggestion,
+            onApprove = onApprove,
+            onDismiss = onDismiss,
+            onClearSuggestionError = onClearSuggestionError,
         )
     }
 }
