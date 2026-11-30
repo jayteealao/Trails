@@ -133,6 +133,9 @@ class FirestoreSyncManager @Inject constructor(
          */
         internal const val TAG_PULL_OVERLAP_MS = 10L * 60 * 1000
 
+        /** Upper bound for each of the two reads of a tag pull. */
+        internal const val TAG_PULL_TIMEOUT_MS = 60_000L
+
         /** The pull cursors in sync_cursor. */
         internal const val CURSOR_TAGS = "tags"
         internal const val CURSOR_VOCABULARY = "vocabulary"
@@ -1066,7 +1069,8 @@ class FirestoreSyncManager @Inject constructor(
      * cursor (less [TAG_PULL_OVERLAP_MS]), plus the vocabulary docs updated after the
      * vocabulary cursor. Each remote row goes through [mergeRemoteTag] or
      * [mergeRemoteVocabulary]; the rows taken are stored as not pending a push and the
-     * article is not touched, so a pull never causes a push. Each cursor moves to the newest
+     * article is not touched, so a pull never causes a push. Each read is bounded by
+     * [TAG_PULL_TIMEOUT_MS]. Each cursor moves to the newest
      * remote `updatedAt` read, never backwards, after the rows are stored. A failed tag read
      * stores nothing and keeps both cursors; a failed vocabulary read only skips the vocabulary
      * and keeps its cursor, so the tags still arrive.
@@ -1085,19 +1089,21 @@ class FirestoreSyncManager @Inject constructor(
             val now = System.currentTimeMillis()
             val articleIds = articleDao.getRecentLiveArticleIds(now - TAG_PULL_WINDOW_MS, TAG_PULL_MAX_ARTICLES)
 
-            val remoteTags = firestoreBackupService.pullChangedTags(
-                articleIds, (tagCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L)
-            )
+            // Each read is bounded like a push: with offline persistence a read can wait on the
+            // server, and the sync gate is held meanwhile. A read that runs out counts as failed.
+            val remoteTags = withTimeoutOrNull(TAG_PULL_TIMEOUT_MS) {
+                firestoreBackupService.pullChangedTags(articleIds, (tagCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L))
+            }
             if (remoteTags == null) {
-                Timber.w("tag_pull failed: a read failed; nothing stored, cursor_ms=%d", tagCursor)
+                Timber.w("tag_pull failed: a read failed or timed out; nothing stored, cursor_ms=%d", tagCursor)
                 return TagPullResult(cursorMs = tagCursor)
             }
             // The vocabulary is read on its own: when its read fails (for example while the
             // server still runs rules from before the vocabulary existed), the tags are still
             // stored and only the vocabulary cursor stays where it was.
-            val remoteVocabulary = firestoreBackupService.pullChangedVocabulary(
-                (vocabularyCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L)
-            ) ?: emptyList<TagVocabularyEntry>().also {
+            val remoteVocabulary = withTimeoutOrNull(TAG_PULL_TIMEOUT_MS) {
+                firestoreBackupService.pullChangedVocabulary((vocabularyCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L))
+            } ?: emptyList<TagVocabularyEntry>().also {
                 Timber.w("tag_pull: the vocabulary read failed; tags are stored, vocabulary_cursor_ms=%d", vocabularyCursor)
             }
             checkStillOwnedBy(user.uid)
