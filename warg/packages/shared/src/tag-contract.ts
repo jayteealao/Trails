@@ -79,7 +79,7 @@ export function taggingStatusPath(uid: string, itemId: string): string {
   return `users/${uid}/articles/${itemId}/${TAGGING_COLLECTION}/${TAGGING_STATUS_DOC}`;
 }
 
-type StoredDoc = Readonly<Record<string, unknown>>;
+export type StoredDoc = Readonly<Record<string, unknown>>;
 
 function readMember<T extends string>(value: unknown, members: readonly T[], absent: T): T | undefined {
   if (value === undefined || value === null) return absent;
@@ -100,4 +100,69 @@ export function readTagState(data: StoredDoc): TagState | undefined {
  */
 export function readTagOrigin(data: StoredDoc): TagOrigin | undefined {
   return readMember(data['origin'], TAG_ORIGINS, 'manual');
+}
+
+/** Firestore refuses a doc id longer than this many UTF-8 bytes. */
+const MAX_DOC_ID_BYTES = 1500;
+
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const codePoint = char.codePointAt(0) ?? 0;
+    bytes += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * A tag name that can be a vocabulary doc id (the id is the exact name): not
+ * blank, no slash, not `.` or `..`, not a reserved `__…__` id, and at most 1500
+ * UTF-8 bytes. The tagging run and the vocabulary seed both use this rule.
+ */
+export function isUsableTagName(name: string): boolean {
+  if (name.trim() === '' || name.includes('/') || name === '.' || name === '..') return false;
+  if (name.length >= 4 && name.startsWith('__') && name.endsWith('__')) return false;
+  return utf8Length(name) <= MAX_DOC_ID_BYTES;
+}
+
+/** The names of a reader's stored tag docs that belong in their vocabulary. */
+export interface SeedableNames {
+  /** Names applied on at least one article (any origin, legacy docs included), sorted, exact spelling. */
+  names: string[];
+  /** Applied names that cannot be a doc id. */
+  unusable: number;
+  /** Names that are only ever tombstones (removed or dismissed everywhere). */
+  tombstoneOnly: number;
+  /** Names that are never applied but suggested somewhere. */
+  suggestedOnly: number;
+}
+
+/**
+ * Groups stored tag docs by their exact name. A name joins the vocabulary when
+ * at least one doc applies it; a name that is only suggested or only removed
+ * stays out, and a name that cannot be a doc id is counted and left out.
+ */
+export function seedableTagNames(tagDocs: Iterable<StoredDoc>): SeedableNames {
+  const seen = new Map<string, Set<TagState>>();
+  for (const data of tagDocs) {
+    const tag = data['tag'];
+    const state = readTagState(data);
+    if (typeof tag !== 'string' || state === undefined) continue;
+    const states = seen.get(tag) ?? new Set<TagState>();
+    states.add(state);
+    seen.set(tag, states);
+  }
+  const result: SeedableNames = { names: [], unusable: 0, tombstoneOnly: 0, suggestedOnly: 0 };
+  for (const [name, states] of seen) {
+    if (states.has('applied')) {
+      if (isUsableTagName(name)) result.names.push(name);
+      else result.unusable++;
+    } else if (states.has('suggested')) {
+      result.suggestedOnly++;
+    } else {
+      result.tombstoneOnly++;
+    }
+  }
+  result.names.sort();
+  return result;
 }
