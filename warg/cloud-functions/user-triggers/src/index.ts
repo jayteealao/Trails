@@ -20,7 +20,7 @@ import { askJev } from './tagging/jev-client.js';
 import { loadReadabilityText } from './tagging/readability-text.js';
 import { handleVocabularyWritten } from './tagging/description.js';
 import type { TaggingDeps } from './tagging/run.js';
-import { handleSharedArticleReadable, handleUserArticleLinked } from './tagging/triggers.js';
+import { handleArticleTagWritten, handleSharedArticleReadable, handleUserArticleLinked } from './tagging/triggers.js';
 
 // Initialize Firebase Admin
 if (getApps().length === 0) {
@@ -218,6 +218,36 @@ export const onTagVocabularyWritten = onDocumentWritten(
       },
       { askGemini: taggingDeps.askGemini }
     );
+    return null;
+  }
+);
+
+/**
+ * Firestore trigger: a tag of a reader's article was written. When the reader
+ * applied the tag by hand, their vocabulary gets an approved entry for it
+ * unless one exists, so tagging runs score it. It binds no secret and is not
+ * behind the tagging kill switch.
+ *
+ * Trigger path: users/{userId}/articles/{itemId}/tags/{tagId}
+ * Event: onWrite
+ */
+export const onArticleTagWritten = onDocumentWritten(
+  {
+    document: 'users/{userId}/articles/{itemId}/tags/{tagId}',
+    // A Firestore error throws inside the tagging retry window, so the event
+    // is delivered again with backoff.
+    retry: true,
+    timeoutSeconds: 60,
+  },
+  async (event) => {
+    await handleArticleTagWritten({
+      db: getFirestore(),
+      userId: event.params.userId,
+      itemId: event.params.itemId,
+      before: event.data?.before.data(),
+      after: event.data?.after.data(),
+      eventTimeMs: Date.parse(event.time),
+    });
     return null;
   }
 );
