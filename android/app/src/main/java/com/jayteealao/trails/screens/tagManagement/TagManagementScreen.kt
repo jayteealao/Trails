@@ -142,11 +142,14 @@ private fun TagManagementContent(
     viewStore: ViewStore<TagManagementState, TagManagementEvent, TagManagementViewModel>,
 ) {
     val state = viewStore.state
-    val appliedNames = state.applied.map { it.name }
-    val available = state.tags
-        .filter { it !in appliedNames && it !in state.suggested }
-        .distinct()
-        .sortedBy { it.lowercase() }
+    // Derived once per change of the tags, not on every keystroke in the field below.
+    val available = remember(state.tags, state.applied, state.suggested) {
+        val taken = state.applied.mapTo(HashSet()) { it.name } + state.suggested
+        state.tags
+            .filter { it !in taken }
+            .distinct()
+            .sortedBy { it.lowercase() }
+    }
     var newTagText by remember { mutableStateOf("") }
 
     Column(
