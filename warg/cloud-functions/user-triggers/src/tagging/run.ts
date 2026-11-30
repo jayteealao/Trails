@@ -42,7 +42,8 @@ import { TextUnavailableError } from './readability-text.js';
  * The run writes only under users/{uid}/articles/{itemId}/tags,
  * users/{uid}/articles/{itemId}/tagging and users/{uid}/tagVocabulary. It never
  * writes the shared article or the user article, so a run, failed or not,
- * never changes the archive.
+ * never changes the archive. A dry run (`mode: 'dry-run'`) makes the same
+ * reads and model calls, writes nothing, and reports the writes it would make.
  */
 
 /** At most this many vocabulary entries are scored in one run, so one transaction holds every write. */
@@ -69,6 +70,17 @@ export interface TaggingInput {
   trigger: TaggingTrigger;
   /** 1 on the first delivery of the event, 2 on a re-delivery. */
   attempt: number;
+  /**
+   * `write` (the default) writes the tag docs, the new entry and the status.
+   * `dry-run` makes the same reads and model calls and writes nothing at all,
+   * not even the status: its outcome's `writes` are the writes it would make.
+   */
+  mode?: 'write' | 'dry-run';
+  /**
+   * Descriptions by tag name for entries that have none stored (a dry run's
+   * descriptions, built but not written). A stored description always wins.
+   */
+  descriptions?: ReadonlyMap<string, string>;
 }
 
 export interface TaggingCounts {
@@ -154,7 +166,7 @@ export interface TaggingOutcome {
   /** Every tag the run scored, and what became of it (empty when it scored none). */
   scores: TagScore[];
   proposal?: ProposalSummary;
-  /** The writes the run made (none unless tagged). */
+  /** The writes the run made (none unless tagged); in a dry run, the writes it would make. */
   writes: PlannedWrite[];
   usage: ModelUsage;
 }
@@ -197,8 +209,16 @@ export async function writeStatus(
   await statusRef(db, uid, itemId).set(statusDoc(status, reason, at));
 }
 
-/** The reader's vocabulary: every entry with a usable name and state, at most `MAX_TAGS_PER_RUN`. */
-async function readVocabulary(db: Firestore, uid: string): Promise<{ entries: VocabularyEntry[]; dropped: number }> {
+/**
+ * The reader's vocabulary: every entry with a usable name and state, at most
+ * `MAX_TAGS_PER_RUN`. An entry with no stored description takes its
+ * description from `descriptions`, when it has one there.
+ */
+async function readVocabulary(
+  db: Firestore,
+  uid: string,
+  descriptions: ReadonlyMap<string, string> | undefined
+): Promise<{ entries: VocabularyEntry[]; dropped: number }> {
   const snap = await db.collection('users').doc(uid).collection(TAG_VOCABULARY_COLLECTION).get();
   const entries: VocabularyEntry[] = [];
   let dropped = 0;
@@ -210,7 +230,8 @@ async function readVocabulary(db: Firestore, uid: string): Promise<{ entries: Vo
       dropped++;
       continue;
     }
-    const description = typeof data['description'] === 'string' ? data['description'] : undefined;
+    const stored = typeof data['description'] === 'string' && data['description'].trim() !== '' ? data['description'] : undefined;
+    const description = stored ?? descriptions?.get(name);
     entries.push(description === undefined ? { name, state } : { name, state, description });
   }
   return { entries, dropped };
@@ -356,7 +377,8 @@ type OutcomeCore = Pick<TaggingOutcome, 'outcome' | 'reason' | 'retryable' | 'co
  * never throw; any other error (a Firestore error) is thrown to the trigger.
  */
 export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promise<TaggingOutcome> {
-  const { db, uid, itemId, sharedArticle, trigger, attempt } = input;
+  const { db, uid, itemId, sharedArticle, trigger, attempt, descriptions } = input;
+  const dryRun = input.mode === 'dry-run';
   const now = deps.nowMs ?? Date.now;
   const started = now();
   let counts: TaggingCounts = { ...EMPTY_COUNTS };
@@ -367,7 +389,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   const usage = emptyUsage();
 
   const finish = async (core: OutcomeCore, writeTheStatus = true): Promise<TaggingOutcome> => {
-    if (writeTheStatus && core.outcome !== 'tagged') {
+    if (writeTheStatus && !dryRun && core.outcome !== 'tagged') {
       await writeStatus(db, uid, itemId, core.outcome, core.reason, now());
     }
     logTaggingRun({
@@ -401,7 +423,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   const gate = taggingStartGate(config, sharedArticle);
   if ('skip' in gate) return finish({ outcome: 'skipped', reason: gate.skip, retryable: false, counts });
 
-  const vocabulary = await readVocabulary(db, uid);
+  const vocabulary = await readVocabulary(db, uid, descriptions);
   counts = {
     ...counts,
     vocabSize: vocabulary.entries.length,
@@ -480,27 +502,30 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
     }
   }
 
-  const written = await db.runTransaction(async (tx) => {
-    const articleSnap = await tx.get(userArticleRef(db, uid, itemId));
-    if (!articleSnap.exists) return undefined;
-    const tagsRef = userArticleRef(db, uid, itemId).collection(TAGS_COLLECTION);
-    const existing = new Map((await tx.get(tagsRef)).docs.map((doc) => [doc.id, doc.data()]));
-    const vocabularyEntryExists = candidate ? (await tx.get(vocabularyRef(db, uid, candidate.name))).exists : false;
-    const at = now();
-    const plan = planTagWrites({ itemId, existing, keyToTag, answers, candidate, vocabularyEntryExists, config, at });
-    for (const write of plan.writes) {
-      if (write.kind === 'tag') {
-        // article-write-check: not-an-article (tag doc)
-        tx.set(tagsRef.doc(write.docId), write.doc);
-      } else {
-        // article-write-check: not-an-article (tag vocabulary)
-        tx.set(vocabularyRef(db, uid, write.name), write.doc);
-      }
-    }
-    // article-write-check: not-an-article (tagging status)
-    tx.set(statusRef(db, uid, itemId), statusDoc('tagged', undefined, at));
-    return plan;
-  });
+  const planInput = { itemId, keyToTag, answers, candidate, config };
+  const written = dryRun
+    ? await planWithoutWriting(db, uid, planInput, now())
+    : await db.runTransaction(async (tx) => {
+        const articleSnap = await tx.get(userArticleRef(db, uid, itemId));
+        if (!articleSnap.exists) return undefined;
+        const tagsRef = userArticleRef(db, uid, itemId).collection(TAGS_COLLECTION);
+        const existing = new Map((await tx.get(tagsRef)).docs.map((doc) => [doc.id, doc.data()]));
+        const vocabularyEntryExists = candidate ? (await tx.get(vocabularyRef(db, uid, candidate.name))).exists : false;
+        const at = now();
+        const plan = planTagWrites({ ...planInput, existing, vocabularyEntryExists, at });
+        for (const write of plan.writes) {
+          if (write.kind === 'tag') {
+            // article-write-check: not-an-article (tag doc)
+            tx.set(tagsRef.doc(write.docId), write.doc);
+          } else {
+            // article-write-check: not-an-article (tag vocabulary)
+            tx.set(vocabularyRef(db, uid, write.name), write.doc);
+          }
+        }
+        // article-write-check: not-an-article (tagging status)
+        tx.set(statusRef(db, uid, itemId), statusDoc('tagged', undefined, at));
+        return plan;
+      });
 
   if (candidate && written?.proposal !== undefined) {
     proposal = { outcome: written.proposal, name: candidate.name, probability: candidate.probability };
@@ -521,6 +546,23 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   scores = written.scores;
   writes = written.writes;
   return finish({ outcome: 'tagged', retryable: false, counts });
+}
+
+/**
+ * The plan of a dry run: the same reads as the transaction of a write run,
+ * made as plain reads, and no write. Undefined when the user article is gone.
+ */
+async function planWithoutWriting(
+  db: Firestore,
+  uid: string,
+  input: Omit<PlanInput, 'existing' | 'vocabularyEntryExists' | 'at'>,
+  at: number
+): Promise<TagWritePlan | undefined> {
+  const article = userArticleRef(db, uid, input.itemId);
+  if (!(await article.get()).exists) return undefined;
+  const existing = new Map((await article.collection(TAGS_COLLECTION).get()).docs.map((doc) => [doc.id, doc.data()]));
+  const vocabularyEntryExists = input.candidate ? (await vocabularyRef(db, uid, input.candidate.name).get()).exists : false;
+  return planTagWrites({ ...input, existing, vocabularyEntryExists, at });
 }
 
 function vocabularyRef(db: Firestore, uid: string, name: string) {
