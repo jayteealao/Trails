@@ -426,6 +426,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
       durationMs: now() - started,
       retryable: core.retryable,
       ...(detail === undefined ? {} : { detail }),
+      usage,
     });
     return { ...core, scores, ...(proposal === undefined ? {} : { proposal }), writes, usage };
   };

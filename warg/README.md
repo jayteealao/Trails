@@ -622,6 +622,26 @@ choice a `tagging_scheduled` line (no article text, title, URL or tag name):
 gcloud logging read 'jsonPayload.event="tagging_run"' --project trails-e428e --limit 5
 ```
 
+A `tagging_run` line also carries the tokens its model calls used
+(`jev_input_tokens`, `gemini_prompt_tokens`, `gemini_output_tokens`, and
+`unmeasured_chars` for a reply that gave no count) and, for a failed run, a
+`detail` with the error and no private ids. A failure that a re-delivery may
+pass logs at `WARNING`; one that needs someone to act (a rejected request, a
+bad config) logs at `ERROR`, and so does `tagging_retry_exhausted`. To be told
+about failures instead of finding them on the dashboard, make a log-based
+metric of the ERROR lines and alert on it:
+
+```bash
+gcloud logging metrics create tagging_failures --project trails-e428e   --description="Tagging runs that need someone to act"   --log-filter='severity=ERROR AND (jsonPayload.event="tagging_run" OR jsonPayload.event="tagging_retry_exhausted")'
+```
+
+Then add an alerting policy on `logging.googleapis.com/user/tagging_failures`
+(Monitoring, Alerting) with a threshold of one in an hour. When it fires, read
+the lines with the `gcloud logging read` above, filtered on
+`severity=ERROR`, and use the `reason` and `detail` fields: `config_invalid`
+names the bad param, `jev_rejected` and `gemini_rejected` the status of the
+model service.
+
 The dashboard Overview shows the tagging outcomes of the last 24 hours under
 the archive counts: how many articles were tagged, failed and skipped, and the
 top five failure reasons. It reads them from dashboard-api

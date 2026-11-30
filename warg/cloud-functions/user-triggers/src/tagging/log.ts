@@ -165,6 +165,13 @@ export function logTaggingRun(fields: {
   retryable?: boolean;
   /** Why a failed run failed, from `redactDetail`. */
   detail?: string;
+  /** What the run's model calls consumed; the characters of calls whose reply gave no token count. */
+  usage?: {
+    jevInputTokens: number;
+    geminiPromptTokens: number;
+    geminiOutputTokens: number;
+    unmeasuredChars: { jevInput: number; geminiPrompt: number; geminiOutput: number };
+  };
 }): void {
   emit(runSeverity(fields.outcome, fields.retryable), {
     event: 'tagging_run',
@@ -184,6 +191,13 @@ export function logTaggingRun(fields: {
     proposal_outcome: fields.proposalOutcome ?? null,
     duration_ms: fields.durationMs,
     detail: fields.detail ?? null,
+    jev_input_tokens: fields.usage?.jevInputTokens ?? 0,
+    gemini_prompt_tokens: fields.usage?.geminiPromptTokens ?? 0,
+    gemini_output_tokens: fields.usage?.geminiOutputTokens ?? 0,
+    unmeasured_chars:
+      (fields.usage?.unmeasuredChars.jevInput ?? 0) +
+      (fields.usage?.unmeasuredChars.geminiPrompt ?? 0) +
+      (fields.usage?.unmeasuredChars.geminiOutput ?? 0),
   });
 }
 
