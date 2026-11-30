@@ -12,6 +12,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -28,8 +31,8 @@ const val SuggestionErrorText = "Couldn't save that change on this phone. Try ag
  *
  * The menu drops from [anchor], the suggested chip, with no scrim and no dialog. For a [pending]
  * tag, one the library does not hold yet, the header adds that approving adds it to the reader's
- * tags. The header wraps a long name. While [error] is true, a line under the actions says the
- * change could not be saved; the menu stays open so the reader can try again.
+ * tags. The header wraps a long name. While [error] is true, the header instead says the change
+ * could not be saved, as an announced alert; the menu stays open so the reader can try again.
  *
  * @param tag the suggested tag.
  * @param pending whether approving creates the tag in the library.
@@ -65,16 +68,29 @@ fun SuggestionMenu(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Normal,
             )
-            Text(
-                text = buildAnnotatedString {
-                    if (pending) append("New tag: ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(tag) }
-                    if (pending) append(" · approving adds it to your tags")
-                },
-                style = small,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+            if (error) {
+                // The failure takes the head of the menu and is announced at once, because focus
+                // stays on the item the reader tapped.
+                Text(
+                    text = SuggestionErrorText,
+                    style = small,
+                    color = colors.error,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Assertive },
+                )
+            } else {
+                Text(
+                    text = buildAnnotatedString {
+                        if (pending) append("New tag: ")
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(tag) }
+                        if (pending) append(" · approving adds it to your tags")
+                    },
+                    style = small,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
             val item = MaterialTheme.typography.bodyLarge
             DropdownMenuItem(
                 text = { Text("Approve tag", style = item) },
@@ -100,14 +116,6 @@ fun SuggestionMenu(
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
-            if (error) {
-                Text(
-                    text = SuggestionErrorText,
-                    style = small,
-                    color = colors.error,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
         }
     }
 }
