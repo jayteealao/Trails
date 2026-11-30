@@ -680,6 +680,8 @@ Settings (`cloud-functions/user-triggers/.env`; each has a default, see
 | `TAG_NAME_MAX_CHARS` | `32` | The longest proposed tag name. |
 | `DESCRIPTION_SOURCE_ARTICLES` | `5` | Articles read to write a tag's description. |
 
+The three triggers that call TypeSafe or Gemini run at most 5 instances at once, and the tag trigger at most 10. A burst of events (the app's first vocabulary push, a backfill, an archive recovery pass) waits in the event queue instead of hitting the model rate limits, so tagging that burst takes longer.
+
 A change of any of them is a `.env` edit and a functions deploy. To stop
 tagging at once, set `TAGGING_ENABLED=false` and deploy the functions.
 

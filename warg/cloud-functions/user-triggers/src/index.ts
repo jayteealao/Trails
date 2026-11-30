@@ -85,6 +85,16 @@ export const retryArchive = onCall(
   }
 );
 
+/**
+ * At most this many instances of each trigger that calls TypeSafe or Gemini run
+ * at once, so a burst (the app's first vocabulary push, a backfill, an archive
+ * recovery pass) queues instead of fanning out into the models' rate limits.
+ */
+const TAGGING_MAX_INSTANCES = 5;
+
+/** The cap of the tag trigger, which calls no model and only writes vocabulary entries. */
+const TAG_LINK_MAX_INSTANCES = 10;
+
 /** The real dependencies of a tagging run. The keys are read inside the run, never at module load. */
 const taggingDeps = makeTaggingDeps({
   typesafeApiKey: () => TYPESAFE_API_KEY.value(),
@@ -101,6 +111,7 @@ const taggingDeps = makeTaggingDeps({
 export const onSharedArticleReadable = onDocumentWritten(
   {
     document: 'articles/{articleId}',
+    maxInstances: TAGGING_MAX_INSTANCES,
     secrets: [TYPESAFE_API_KEY, GEMINI_API_KEY],
     // A run that failed for a passing reason throws inside the tagging retry
     // window, so the event is delivered again with backoff.
@@ -132,6 +143,7 @@ export const onSharedArticleReadable = onDocumentWritten(
 export const onUserArticleLinked = onDocumentWritten(
   {
     document: 'users/{userId}/articles/{itemId}',
+    maxInstances: TAGGING_MAX_INSTANCES,
     secrets: [TYPESAFE_API_KEY, GEMINI_API_KEY],
     retry: true,
     timeoutSeconds: 300,
@@ -163,6 +175,7 @@ export const onUserArticleLinked = onDocumentWritten(
 export const onTagVocabularyWritten = onDocumentWritten(
   {
     document: 'users/{userId}/tagVocabulary/{name}',
+    maxInstances: TAGGING_MAX_INSTANCES,
     secrets: [GEMINI_API_KEY],
     // A passing Gemini failure throws inside the tagging retry window, so the
     // event is delivered again with backoff.
@@ -196,6 +209,7 @@ export const onTagVocabularyWritten = onDocumentWritten(
 export const onArticleTagWritten = onDocumentWritten(
   {
     document: 'users/{userId}/articles/{itemId}/tags/{tagId}',
+    maxInstances: TAG_LINK_MAX_INSTANCES,
     // A Firestore error throws inside the tagging retry window, so the event
     // is delivered again with backoff.
     retry: true,
