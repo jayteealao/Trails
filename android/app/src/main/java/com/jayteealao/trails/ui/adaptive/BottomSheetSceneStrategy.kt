@@ -1,10 +1,15 @@
 package com.jayteealao.trails.ui.adaptive
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.scene.OverlayScene
 import androidx.navigation3.scene.Scene
@@ -27,10 +32,17 @@ internal class BottomSheetScene<T : Any>(
         ModalBottomSheet(
             onDismissRequest = onBack,
             properties = modalBottomSheetProperties,
-            containerColor = MaterialTheme.colorScheme.surface,
+            // The raised surface of an overlay, as the sheets of the design draw it.
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
-            entry.Content()
+            // The sheet stops at about 82 % of the window height; its content scrolls inside.
+            val windowHeight = with(LocalDensity.current) {
+                LocalWindowInfo.current.containerSize.height.toDp()
+            }
+            Box(Modifier.heightIn(max = windowHeight * 0.82f)) {
+                entry.Content()
+            }
         }
     }
 }
