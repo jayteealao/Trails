@@ -29,7 +29,8 @@ data class ArticleItem(
     }
 
     val tags: List<String> by lazy {
-        tagsString?.split(",")?.map { it.trim() } ?: emptyList()
+        // An empty string (the default) holds no tag, so no blank chip is drawn for it.
+        tagsString?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
     }
 
     /** The suggested tags, after the applied ones on the list; empty when there is none. */
