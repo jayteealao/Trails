@@ -1,4 +1,4 @@
-import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import type { DocumentReference, DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { TAGGING_RETRY_WINDOW_MS } from '../src/tagging/config.js';
@@ -489,5 +489,105 @@ describe('new-tag proposals on the emulator', () => {
     expect(runs[0]?.result).toMatchObject({ outcome: 'failed', reason: 'gemini_rejected', retryable: false });
     expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'gemini_rejected' });
     expect(await tagDocs(U1, ITEM1)).toEqual({});
+  });
+});
+
+/** Every document under users/{uid}, by path, read recursively. */
+async function dumpUser(uid: string): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  const walk = async (ref: DocumentReference): Promise<void> => {
+    const snap = await ref.get();
+    if (snap.exists) out[ref.path] = { data: snap.data(), updateTime: snap.updateTime?.toMillis() };
+    for (const collection of await ref.listCollections()) {
+      for (const doc of await collection.listDocuments()) await walk(doc);
+    }
+  };
+  await walk(db.collection('users').doc(uid));
+  return out;
+}
+
+describe('dry runs on the emulator', () => {
+  const AT = 1_764_460_800_000;
+
+  async function seedMixed(): Promise<Record<string, unknown>> {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved', databases: 'approved', gardening: 'pending', cooking: 'approved' });
+    // A tombstone the fake scores 0.95, and a suggestion the run will see again unchanged.
+    await userArticle(U1, ITEM1).collection('tags').doc(`${ITEM1}_gardening`).set({
+      itemId: ITEM1, tag: 'gardening', state: 'removed', origin: 'auto', probability: 0.88, updatedAt: 5,
+    });
+    await userArticle(U1, ITEM1).collection('tags').doc(`${ITEM1}_databases`).set({
+      itemId: ITEM1, tag: 'databases', state: 'suggested', origin: 'auto', probability: 0.61, updatedAt: 5,
+    });
+    return after;
+  }
+
+  const runInput = (sharedArticle: Record<string, unknown>, mode: 'write' | 'dry-run') => ({
+    db, uid: U1, itemId: ITEM1, sharedArticle, trigger: 'backfill' as const, attempt: 1, mode,
+  });
+
+  it('a dry run writes no document, the status included, and its writes are the ones a write run then makes', async () => {
+    const shared = await seedMixed();
+    const before = await dumpUser(U1);
+    const scores = { ...fixtureScores(), zig: 0.95 };
+
+    const dry = await runTagging(
+      runInput(shared, 'dry-run'),
+      deps(fakeJev({ scores, anyFit: 0.2 }), fakeText(), { nowMs: () => AT })
+    );
+
+    expect(await dumpUser(U1)).toEqual(before);
+    expect(dry.outcome).toBe('tagged');
+    expect(dry.scores.map((s) => [s.tag, s.decision]).sort()).toEqual([
+      ['cooking', 'below_bar'],
+      ['databases', 'unchanged'],
+      ['gardening', 'tombstoned'],
+      ['rust', 'applied'],
+    ]);
+    expect(dry.proposal).toEqual({ outcome: 'written', name: 'zig', probability: 0.95 });
+    expect(dry.usage.jevInputTokens).toBe(2 * 1234);
+
+    const wet = await runTagging(
+      runInput(shared, 'write'),
+      deps(fakeJev({ scores, anyFit: 0.2 }), fakeText(), { nowMs: () => AT })
+    );
+    expect(wet.writes).toEqual(dry.writes);
+
+    const docs = await tagDocs(U1, ITEM1);
+    const vocabulary = await vocabularyDocs(U1);
+    for (const write of dry.writes) {
+      if (write.kind === 'tag') expect(docs[write.docId]).toEqual(write.doc);
+      else expect(vocabulary[write.name]).toEqual(write.doc);
+    }
+    const written = new Set(dry.writes.map((w) => (w.kind === 'tag' ? `tag:${w.docId}` : `vocabulary:${w.name}`)));
+    expect(written).toEqual(new Set([`tag:${ITEM1}_rust`, `tag:${ITEM1}_zig`, 'vocabulary:zig']));
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged', at: AT });
+  });
+
+  it('a dry run with Jev 529 on every attempt writes no failed status', async () => {
+    const shared = await seedMixed();
+    const before = await dumpUser(U1);
+
+    const outcome = await runTagging(runInput(shared, 'dry-run'), deps(fakeJev({ failFirst: 3 }), fakeText()));
+
+    expect(outcome).toMatchObject({ outcome: 'failed', reason: 'jev_unavailable', retryable: true, writes: [] });
+    expect(await dumpUser(U1)).toEqual(before);
+  });
+
+  it('a dry run scores a tag with a description given in memory, and a stored one wins', async () => {
+    const shared = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved', databases: 'approved' });
+    await db.collection('users').doc(U1).collection('tagVocabulary').doc('databases').set({ description: 'Stored.' }, { merge: true });
+    const jev = fakeJev();
+
+    await runTagging(
+      { ...runInput(shared, 'dry-run'), descriptions: new Map([['rust', 'In memory.'], ['databases', 'Ignored.']]) },
+      deps(jev, fakeText())
+    );
+
+    const criteria = Object.values(jev.requests[0]?.questions ?? {}).map((q) => q.criteria.true);
+    expect(criteria).toContain('In memory.');
+    expect(criteria).toContain('Stored.');
+    expect(criteria).not.toContain('Ignored.');
   });
 });

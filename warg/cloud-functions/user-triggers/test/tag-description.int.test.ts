@@ -126,7 +126,16 @@ describe('tag descriptions', () => {
 
     const result = await written(after, descriptionDeps(gemini));
 
-    expect(result).toEqual({ outcome: 'built', retryable: false });
+    expect(result).toEqual({
+      outcome: 'built',
+      retryable: false,
+      usage: {
+        jevInputTokens: 0,
+        geminiPromptTokens: 812,
+        geminiOutputTokens: 31,
+        unmeasuredChars: { jevInput: 0, geminiPrompt: 0, geminiOutput: 0 },
+      },
+    });
     expect(gemini.fetches()).toBe(1);
     const user = gemini.userText();
     for (const id of ['a1', 'a2', 'a3']) {
@@ -189,6 +198,22 @@ describe('tag descriptions', () => {
       outcome: 'failed',
       retryable: true,
     });
+  });
+
+  it('a dry run returns the description it built and leaves the entry without one', async () => {
+    await seedTagged(U1, 'a1', 'rust');
+    await seedEntry(U1, 'rust');
+    const before = await vocabularyRef(U1, 'rust').get();
+    const gemini = fakeGemini({ replies: [geminiFixture('gemini-description-response.json')] });
+
+    const result = await buildTagDescription({ db, uid: U1, name: 'rust', dryRun: true }, descriptionDeps(gemini));
+
+    expect(result).toMatchObject({ outcome: 'built', retryable: false, description: RUST_DESCRIPTION });
+    expect(gemini.fetches()).toBe(1);
+    const now = await vocabularyRef(U1, 'rust').get();
+    expect(now.data()).toEqual(before.data());
+    expect(now.data()?.['description']).toBeUndefined();
+    expect(now.updateTime?.isEqual(before.updateTime ?? now.updateTime)).toBe(true);
   });
 
   it('the kill switch makes no call', async () => {
