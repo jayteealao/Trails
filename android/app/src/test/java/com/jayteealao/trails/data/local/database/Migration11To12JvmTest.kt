@@ -168,6 +168,24 @@ class Migration11To12JvmTest {
         }
     }
 
+    @Test
+    fun version11Library_withTagsKeyedByResolvedId_seedsThoseOfLiveArticlesOnly() = runTest {
+        // "r2" is the resolvedId of the live article "b", "r3" that of the deleted one.
+        createVersion11Library(listOf("r2" to "resolved", "r3" to "gone"))
+
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .configureAppDatabase(context)
+            .build()
+        try {
+            assertEquals(2, db.articleDao().countAllArticles())
+            db.useReaderConnection { connection ->
+                assertEquals(listOf("resolved"), connection.usePrepared("SELECT name FROM tag_vocabulary") { it.texts() })
+            }
+        } finally {
+            db.close()
+        }
+    }
+
     /** Creates the version 11 file from `11.json` and fills it; returns every row of each seeded table. */
     private fun createVersion11Library(
         tags: List<Pair<String, String>> = this.tags,
