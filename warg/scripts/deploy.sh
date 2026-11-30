@@ -24,7 +24,8 @@ set -euo pipefail
 #                                     dashboard was a Pages project); same
 #                                     effect
 #   --with-functions                  also deploy the four Cloud Functions
-#   --with-rules                      deploy the Firestore and Storage rules
+#   --with-rules                      deploy the Firestore rules, Firestore
+#                                     indexes and Storage rules
 #                                     after the functions; verified by the
 #                                     released ruleset hash. Never implied by
 #                                     --all: the app release that stops writing
@@ -44,7 +45,8 @@ set -euo pipefail
 #                                     --with-dashboard, --all or
 #                                     --allow-missing-secrets; combinable
 #                                     with --with-rules.
-#   --rules-only                      deploy the Firestore and Storage rules
+#   --rules-only                      deploy the Firestore rules, Firestore
+#                                     indexes and Storage rules
 #                                     and nothing else (no worker, no
 #                                     function, no dashboard, no worker or
 #                                     function secret preflight); the rollback

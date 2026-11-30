@@ -126,11 +126,11 @@ Node 22). `warg/.nvmrc` names 24.22.2; with fnm, run `fnm use` in `warg/`.
 
    ```bash
    pnpm deploy:all                   # workers, functions and the dashboard (never the rules; prints a rules: not deployed row)
-   pnpm run deploy -- --all --with-rules   # the same, then the Firestore and Storage rules
+   pnpm run deploy -- --all --with-rules   # the same, then the Firestore rules, Firestore indexes and Storage rules
    pnpm run deploy                   # workers only
    pnpm run deploy -- --with-dashboard   # workers, then the dashboard Worker (pnpm deploy:dashboard)
    pnpm run deploy -- --functions-only   # the four Cloud Functions only
-   pnpm run deploy -- --with-rules   # workers, then the Firestore and Storage rules
+   pnpm run deploy -- --with-rules   # workers, then the Firestore rules, Firestore indexes and Storage rules
    pnpm run deploy -- --functions-only --with-rules   # the functions, then the rules
    pnpm deploy:quick                 # skip typecheck and tests (the secret check still runs)
    pnpm run deploy -- --with-dashboard --dry-run   # list the targets, the dashboard Worker included; deploys nothing
