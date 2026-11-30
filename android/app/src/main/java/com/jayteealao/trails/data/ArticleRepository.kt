@@ -117,6 +117,12 @@ interface ArticleRepository: Syncable {
     /** Stores a generated excerpt; it reaches the backup with the next sync. */
     suspend fun updateExcerpt(itemId: String, excerpt: String)
 
+    /**
+     * Stores a generated [summary] as the excerpt only when the article has no excerpt yet, and
+     * returns whether it did. A stored summary reaches the backup with the next sync.
+     */
+    suspend fun storeSummary(itemId: String, summary: String): Boolean
+
     override fun synchronize()
 
     suspend fun getArticleById(itemId: String): Article?
@@ -364,6 +370,9 @@ class ArticleRepositoryImpl @Inject constructor(
     override suspend fun updateExcerpt(itemId: String, excerpt: String) {
         articleDao.updateExcerpt(itemId, excerpt, System.currentTimeMillis())
     }
+
+    override suspend fun storeSummary(itemId: String, summary: String): Boolean =
+        articleDao.updateExcerptIfBlank(itemId, summary, System.currentTimeMillis()) > 0
 
     /**
      * Searches the local library: every typed word or quoted phrase matches (any of them),
