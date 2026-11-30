@@ -584,6 +584,62 @@ class FirestoreBackupService @Inject constructor(
         }
     }
 
+    /**
+     * What [createVocabularyIfAbsent] did: the names it [created], the names the server
+     * already held with the server's entry ([existing]; null when that entry is unreadable),
+     * and the names it [skipped] because they cannot be a doc id.
+     */
+    data class VocabularyCreateResult(
+        val created: Set<String>,
+        val existing: Map<String, TagVocabularyEntry?>,
+        val skipped: Set<String>,
+    )
+
+    /**
+     * Write each of [entries] to the reader's vocabulary only where the server has no entry of
+     * that name, in one transaction that reads every doc before it writes. It never replaces or
+     * merges into an entry the server holds, so a pending tag or a hidden description there is
+     * kept, and it never writes the description. The transaction may run again on contention,
+     * so the result is built fresh on each attempt. An entry whose name cannot be a doc id is
+     * skipped and logged.
+     */
+    suspend fun createVocabularyIfAbsent(entries: List<TagVocabularyEntry>): Result<VocabularyCreateResult> =
+        withAuthenticatedUser { user ->
+            try {
+                val (writable, notWritable) = entries.partition { isWritableDocId(it.name) }
+                if (notWritable.isNotEmpty()) {
+                    Timber.w("createVocabularyIfAbsent: skipped ${notWritable.size} tags whose names are not valid doc ids")
+                }
+                val skipped = notWritable.mapTo(mutableSetOf()) { it.name }
+                if (writable.isEmpty()) {
+                    return@withAuthenticatedUser Result.success(VocabularyCreateResult(emptySet(), emptyMap(), skipped))
+                }
+                val collection = getUserVocabularyCollection(user.uid)
+                val result = firestore.runTransaction { tx ->
+                    val refs = writable.map { collection.document(it.name) }
+                    val snapshots = refs.map { tx.get(it) }
+                    val created = mutableSetOf<String>()
+                    val existing = mutableMapOf<String, TagVocabularyEntry?>()
+                    writable.forEachIndexed { i, entry ->
+                        val snapshot = snapshots[i]
+                        if (snapshot.exists()) {
+                            existing[entry.name] = vocabularyFromFirestore(snapshot.id, snapshot.data ?: emptyMap())
+                        } else {
+                            tx.set(refs[i], entry.toFirestoreFields())
+                            created += entry.name
+                        }
+                    }
+                    VocabularyCreateResult(created, existing, skipped)
+                }.await()
+                Result.success(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to create ${entries.size} tag vocabulary entries")
+                Result.failure(e)
+            }
+        }
+
     private fun getUserVocabularyCollection(userId: String) =
         firestore.collection(USERS_COLLECTION)
             .document(userId)
