@@ -3,7 +3,7 @@ import { TAGGING_COLLECTION, TAGGING_STATUS_DOC } from '@warg/shared/tag-contrac
 import { withinRetryWindow } from '../handler.js';
 import { TAGGING_RETRY_WINDOW_MS } from './config.js';
 import { logTagVocabularySeeded, logTaggingScheduled, type TaggingTrigger } from './log.js';
-import { runTagging, writeStatus, type TaggingDeps, type TaggingOutcome } from './run.js';
+import { emptyUsage, runTagging, writeStatus, type TaggingDeps, type TaggingOutcome } from './run.js';
 import { ensureApprovedEntries, manualTagApplied } from './vocabulary-seed.js';
 
 /**
@@ -80,7 +80,12 @@ async function tagSaver(
   } catch (error) {
     console.error(`[tagging] ${itemId}: the run failed`, error);
     const counts = { vocabSize: 0, vocabDropped: 0, pendingCount: 0, appliedCount: 0, suggestedCount: 0, tombstonedSkipped: 0 };
-    return { uid, itemId, result: { outcome: 'failed', reason: 'run_error', retryable: true, counts }, error };
+    return {
+      uid,
+      itemId,
+      result: { outcome: 'failed', reason: 'run_error', retryable: true, counts, scores: [], writes: [], usage: emptyUsage() },
+      error,
+    };
   }
 }
 
