@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -141,10 +142,13 @@ private fun TagManagementContent(
                 modifier = Modifier.weight(1f),
                 singleLine = true
             )
+            // A filled button, drawn 40 dp high with a 48 dp touch target; it adds nothing blank.
             Button(
                 onClick = {
                     viewStore.action { if (addNewTag(article.itemId, newTagText)) newTagText = "" }
-                }
+                },
+                enabled = newTagText.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(),
             ) {
                 Text(text = "Add")
             }
