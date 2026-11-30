@@ -35,7 +35,6 @@ class FirestoreBackupService @Inject constructor(
     companion object {
         private const val USERS_COLLECTION = "users"
         private const val ARTICLES_COLLECTION = "articles"
-        private const val TAGS_COLLECTION = "tags"
         private const val IMAGES_COLLECTION = "images"
         private const val VIDEOS_COLLECTION = "videos"
         private const val AUTHORS_COLLECTION = "authors"
@@ -431,7 +430,7 @@ class FirestoreBackupService @Inject constructor(
             try {
                 val snapshot = getUserArticlesCollection(user.uid)
                     .document(articleId)
-                    .collection(TAGS_COLLECTION)
+                    .collection(TagWire.COLLECTION)
                     .get()
                     .await()
 
@@ -475,7 +474,7 @@ class FirestoreBackupService @Inject constructor(
                             val snap = try {
                                 getUserArticlesCollection(user.uid)
                                     .document(articleId)
-                                    .collection(TAGS_COLLECTION)
+                                    .collection(TagWire.COLLECTION)
                                     .get()
                                     .await()
                             } catch (e: Exception) {

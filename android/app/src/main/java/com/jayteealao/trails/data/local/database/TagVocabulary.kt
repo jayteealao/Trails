@@ -3,28 +3,29 @@ package com.jayteealao.trails.data.local.database
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.PrimaryKey
+import com.jayteealao.trails.services.firestore.TagWire
 
 /**
- * The stored values of a tag row's state and origin and of a vocabulary entry's state. They
- * equal the values of the shared tag contract (`TagWire`), so a row reads and writes the
- * Firestore docs as it is.
+ * The stored values of a tag row's state and origin and of a vocabulary entry's state. Each one
+ * is the value of the shared tag contract (`TagWire`, which the drift check guards), so a row
+ * reads and writes the Firestore docs as it is and the two can never differ.
  */
 object TagRow {
-    const val APPLIED = "applied"
-    const val SUGGESTED = "suggested"
+    const val APPLIED = TagWire.STATE_APPLIED
+    const val SUGGESTED = TagWire.STATE_SUGGESTED
 
     /** The tombstone: the reader removed the tag or dismissed the suggestion. */
-    const val REMOVED = "removed"
+    const val REMOVED = TagWire.STATE_REMOVED
 
-    const val MANUAL = "manual"
-    const val AUTO = "auto"
-    const val GEMINI = "gemini"
+    const val MANUAL = TagWire.ORIGIN_MANUAL
+    const val AUTO = TagWire.ORIGIN_AUTO
+    const val GEMINI = TagWire.ORIGIN_GEMINI
 
     /** A vocabulary tag the reader uses or approved. */
-    const val APPROVED = "approved"
+    const val APPROVED = TagWire.Vocabulary.STATE_APPROVED
 
     /** A vocabulary tag the backend proposed; only ever suggested until the reader approves it. */
-    const val PENDING = "pending"
+    const val PENDING = TagWire.Vocabulary.STATE_PENDING
 
     val STATES = setOf(APPLIED, SUGGESTED, REMOVED)
     val VOCABULARY_STATES = setOf(APPROVED, PENDING)
