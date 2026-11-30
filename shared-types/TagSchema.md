@@ -132,7 +132,10 @@ The rules (`firebase/firestore.rules`) hold these lines:
   entries, with only the fields of the vocabulary table, `name` equal to the doc
   id, `state` a vocabulary state, `origin` absent or `manual` (or unchanged on an
   update), and no `description` (unchanged on an update). The server writes
-  every field.
+  every field. For each tag the reader applies by hand (and, once, for the
+  tags already on their articles), the server creates an approved entry with
+  `origin: manual` when the name has none; it never overwrites an existing
+  entry.
 - **Tagging status.** The owner reads it. No client writes it.
 - Another user, or a signed-out client, reads and writes none of them.
 

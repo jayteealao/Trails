@@ -16,6 +16,7 @@ Five scripts. Three are per-user (`marker-backfill`, `coverage-gate`,
 | `debug-logs-cleanup` | Deletes the legacy flat `debug_logs/{id}` docs left unreadable after the uid-scoped `debug_logs/{uid}/sessions/*` migration. Classifies by field shape **and** the absence of a `sessions` subcollection. | Yes — only on `--apply`, only on `legacy-flat` docs. |
 | `merge-pass-a` | Merges shared articles that hold the same normalized URL: the oldest wins, takes the finished archives it lacks, and every user link moves to it; the others stay as stubs with `mergedInto`. Writes `normalizedUrl` on every shared article. Project-wide; takes no `--user`. See [Duplicate merge](#duplicate-merge). | No — never deletes. |
 | `rederive-pass-b` | Re-derives the link (`canonicalId`) and the server marker of every non-deleted user article from its URL, with the save trigger's rule; creates a missing shared article through the trigger's link function. Skips deleted user articles. Project-wide; takes no `--user`. See [Link re-derive](#link-re-derive). | Deletes only markers no own URL derives, on `--apply`. |
+| `seed-vocabulary` | Creates an approved entry in the reader's tag vocabulary (`users/{uid}/tagVocabulary/{name}`) for each tag name applied on one of their live articles that has none, so tagging runs score the reader's own tags. Never changes an existing entry. Per user. See [Vocabulary seed](#vocabulary-seed). | No — creates only, on `--apply`. |
 
 ## Duplicate merge
 
@@ -37,6 +38,41 @@ shared article, it starts the archive of that article, so it needs
 `GATEWAY_URL`, `PUBLIC_API_KEY`, `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET` in the environment. The how-to, with what to check
 in the report, is in [Re-deriving article links](../../README.md#re-deriving-article-links-after-the-merge).
+
+## Vocabulary seed
+
+A tagging run scores only the names in the reader's tag vocabulary, and tags
+the reader added before the vocabulary existed are not in it. `seed-vocabulary`
+fills it from the tags already on the reader's articles. Run it once per reader
+before turning tagging on (`TAGGING_ENABLED=true`); after that, the
+`onArticleTagWritten` trigger adds each new tag the reader applies by hand.
+
+```sh
+pnpm --filter @warg/backfill-scripts build
+export BACKFILL_PROJECT_ID=trails-e428e
+pnpm --filter @warg/backfill-scripts seed-vocabulary --user <uid>          # dry run: read the report
+pnpm --filter @warg/backfill-scripts seed-vocabulary --user <uid> --apply  # create the entries
+```
+
+- Flags: `--user <uid>` (required, or `BACKFILL_USER_ID`), `--apply` (create
+  the entries; omitted = dry run, which writes nothing), `--limit <n>` (read at
+  most n articles, for a sample), `--yes` (skip the production abort window),
+  `--report <path>` (default `tmp/vocabulary-seed-<UTC time>.json`, ignored by
+  git).
+- Which names: every tag applied on a live article, by its exact name (a tag
+  doc with no `state` counts as applied). A tag that is only suggested, or only
+  removed or dismissed, gets no entry; a name that cannot be a document id
+  (blank, with a `/`, `.`, `..`, `__…__`, over 1500 bytes) is skipped and
+  counted; deleted articles are not read.
+- An existing entry is never written: a pending proposal stays pending and a
+  description stays as it is. A second run creates nothing.
+- The report holds the counts and the names it would create (or created), and
+  names the reader only by a short hash. It stays on your machine. The stdout
+  line `tag_vocabulary_seed_report` carries counts only.
+- While tagging is on, each created entry gets its description from the
+  description trigger: one Gemini call per entry. Seeding before tagging is on
+  avoids that; the tagging backfill describes the entries later.
+- Exit code 2 means the run refused to start (no user or no project).
 
 ## Preconditions
 

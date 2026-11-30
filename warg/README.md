@@ -585,7 +585,7 @@ responses with status 401.
 Two Firestore triggers of `user-triggers` tag a reader's saved article with
 the reader's own tags, scored by the TypeSafe model (Jev), and propose a new
 tag with Gemini when none of them fit; a third writes each tag's hidden
-description:
+description, and a fourth keeps the reader's tags in their vocabulary:
 
 - `onSharedArticleReadable` runs when a shared article's readability archive
   succeeds (`archives.readability.status` turns to `success`). It finds every
@@ -597,6 +597,12 @@ description:
   (`users/{uid}/tagVocabulary/{name}`) is written and has no description yet
   (a tag created, approved or proposed). It builds the description once (see
   "New tags and descriptions" below).
+- `onArticleTagWritten` runs when a tag doc of a reader's article
+  (`users/{uid}/articles/{itemId}/tags/{tagId}`) is written. When the reader
+  applied the tag by hand, it creates an approved vocabulary entry for that
+  name unless one exists, and never changes an existing one. It binds no
+  secret and is not behind `TAGGING_ENABLED`; it logs a
+  `tag_vocabulary_seeded` line (hashes only).
 
 A run sends the readability text (cut at a word boundary) and one question per
 tag of the reader's vocabulary (`users/{uid}/tagVocabulary`), then writes the
@@ -703,9 +709,13 @@ Order of the first rollout, from `warg/`:
    `pnpm run deploy -- --functions-only --with-rules`. Wait until the
    `canonicalId` and `tag` indexes show as enabled in the Firebase console
    (Firestore, Indexes, Single field).
-3. Set `TAGGING_ENABLED=true` in `cloud-functions/user-triggers/.env` and run
+3. Seed each reader's vocabulary from their existing tags with
+   `seed-vocabulary` of `@warg/backfill-scripts` (a dry run, then `--apply`;
+   see its README, "Vocabulary seed"). Without it a run never scores the
+   reader's own tags.
+4. Set `TAGGING_ENABLED=true` in `cloud-functions/user-triggers/.env` and run
    `pnpm run deploy -- --functions-only`.
-4. Share one article and read its status doc and tag docs.
+5. Share one article and read its status doc and tag docs.
 
 ## Merging duplicate shared articles
 
