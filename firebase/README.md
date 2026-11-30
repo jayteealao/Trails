@@ -232,8 +232,11 @@ The rules hold the shared tag contract,
 `probability`, an `origin` of `auto` or `gemini`, the vocabulary `description`
 and the tagging status are written only by the backend (Admin SDK). The rules
 still accept the tag docs that today's app writes (`itemId`, `tag`,
-`sortId: null`, `type: null`), so they need no ship order: deploy them before
-or after the app. The rules tests in `test/firestore-rules.test.ts` cover each
+`sortId: null`, `type: null`), so today's app keeps syncing its tags under
+the new rules. The `tagVocabulary` path exists only in the new rules, so
+deploy the rules (`--with-rules`) before the app release that writes
+vocabulary entries; an app released first would have those writes denied.
+The rules tests in `test/firestore-rules.test.ts` cover each
 line, and the drift check fails when a field or a state of the contract is
 missing from the rules.
 
