@@ -1,5 +1,6 @@
 package com.jayteealao.trails.screens.articleList
 
+import com.jayteealao.trails.common.NetworkMonitor
 import android.app.Application
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -81,6 +82,7 @@ class ArticleListStatesTest {
             libraryStatus = library,
             unfurlers = { mockk() },
             ioDispatcher = Dispatchers.Unconfined,
+            networkMonitor = mockk<NetworkMonitor> { every { isOnline } returns flowOf(true) },
         )
     }
 

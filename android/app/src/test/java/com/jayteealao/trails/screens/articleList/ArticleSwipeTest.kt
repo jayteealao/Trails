@@ -1,5 +1,6 @@
 package com.jayteealao.trails.screens.articleList
 
+import com.jayteealao.trails.common.NetworkMonitor
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Context
@@ -72,6 +73,7 @@ class ArticleSwipeTest {
             libraryStatus = FakeLibraryStatus(LibraryState(hasArticles = true)),
             unfurlers = { mockk() },
             ioDispatcher = Dispatchers.Unconfined,
+            networkMonitor = mockk<NetworkMonitor> { every { isOnline } returns flowOf(true) },
         )
     }
 

@@ -1,5 +1,6 @@
 package com.jayteealao.trails.screens.articleList
 
+import com.jayteealao.trails.common.NetworkMonitor
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -97,6 +98,7 @@ class ArticleListScreenKtTest {
             libraryStatus = FakeLibraryStatus(),
             unfurlers = { mockk() },
             ioDispatcher = Dispatchers.Unconfined,
+            networkMonitor = mockk<NetworkMonitor> { every { isOnline } returns flowOf(true) },
         )
     }
 

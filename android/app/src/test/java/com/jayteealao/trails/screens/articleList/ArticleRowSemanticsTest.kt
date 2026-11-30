@@ -1,5 +1,6 @@
 package com.jayteealao.trails.screens.articleList
 
+import com.jayteealao.trails.common.NetworkMonitor
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Context
@@ -82,6 +83,7 @@ class ArticleRowSemanticsTest {
     private val listViewModel by lazy {
         ArticleListViewModel(
             repository, FakeLibraryStatus(LibraryState(hasArticles = true)), { mockk() }, Dispatchers.Unconfined,
+            mockk<NetworkMonitor> { every { isOnline } returns flowOf(true) },
         )
     }
     private val searchViewModel by lazy { ArticleSearchViewModel(repository, { mockk() }, Dispatchers.Unconfined) }

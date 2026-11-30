@@ -1,5 +1,6 @@
 package com.jayteealao.trails.screens.articleList
 
+import com.jayteealao.trails.common.NetworkMonitor
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.jayteealao.trails.data.ArticleRepository
@@ -65,6 +66,7 @@ class ArticleListViewModelTest {
         every { articleRepository.archivedPockets() } answers { TestPagingSource() }
         every { articleRepository.pocketsByTag(any()) } answers { TestPagingSource() }
         every { articleRepository.allTags() } returns flowOf(emptyList())
+        every { articleRepository.observeVocabulary() } returns flowOf(emptyList())
         coEvery { articleRepository.searchLocal(any()) } returns emptyList()
         coEvery { articleRepository.getTags(any()) } returns emptyList()
         coEvery { articleRepository.setFavorite(any(), any()) } returns Unit
@@ -101,6 +103,7 @@ class ArticleListViewModelTest {
             libraryStatus = libraryStatus,
             unfurlers = { unfurler },
             ioDispatcher = dispatcher,
+            networkMonitor = mockk<NetworkMonitor> { every { isOnline } returns flowOf(true) },
         )
         // The state is shared WhileSubscribed, so keep a collector alive for the test.
         backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
@@ -125,6 +128,7 @@ class ArticleListViewModelTest {
             libraryStatus = libraryStatus,
             unfurlers = { unfurler },
             ioDispatcher = dispatcher,
+            networkMonitor = mockk<NetworkMonitor> { every { isOnline } returns flowOf(true) },
         )
         val events = mutableListOf<ArticleListEvent>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.event.collect { events += it } }

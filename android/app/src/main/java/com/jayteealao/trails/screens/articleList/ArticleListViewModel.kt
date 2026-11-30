@@ -24,11 +24,14 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import com.jayteealao.trails.common.NetworkMonitor
 import com.jayteealao.trails.common.di.dispatchers.Dispatcher
 import com.jayteealao.trails.common.di.dispatchers.TrailsDispatchers
 import com.jayteealao.trails.data.ArticleRepository
 import com.jayteealao.trails.data.LibraryStatus
+import com.jayteealao.trails.data.TagChange
 import com.jayteealao.trails.data.local.database.Article
+import com.jayteealao.trails.data.local.database.TagRow
 import com.jayteealao.trails.data.local.database.computeNormalizedUrl
 import com.jayteealao.trails.data.models.ArticleItem
 import com.jayteealao.trails.screens.articleList.actions.ArticleAction
@@ -36,8 +39,12 @@ import com.jayteealao.trails.screens.articleList.actions.ArticleActionEvent
 import com.jayteealao.trails.screens.articleList.actions.ArticleActionRunner
 import com.jayteealao.trails.screens.articleList.actions.ArticleChange
 import com.jayteealao.trails.screens.articleList.actions.refreshArticleDetails
+import com.jayteealao.trails.screens.components.ErrorMessage
+import com.jayteealao.trails.screens.components.addedTagMessage
+import com.jayteealao.trails.screens.components.dismissedTagMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.yumemi.tartlet.Store
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -56,6 +63,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.saket.unfurl.Unfurler
 import timber.log.Timber
 import javax.inject.Inject
@@ -67,7 +75,8 @@ class ArticleListViewModel @Inject constructor(
     private val articleRepository: ArticleRepository,
     private val libraryStatus: LibraryStatus,
     private val unfurlers: Provider<Unfurler>,
-    @Dispatcher(TrailsDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
+    @Dispatcher(TrailsDispatchers.IO) private val ioDispatcher: CoroutineDispatcher,
+    networkMonitor: NetworkMonitor,
 ) : ViewModel(), Store<ArticleListState, ArticleListEvent> {
 
     // Tartlet Store implementation - Event handling
@@ -111,6 +120,27 @@ class ArticleListViewModel @Inject constructor(
     private val databaseSyncFlow = articleRepository.isSyncing
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    /** What the reader did with suggestions in this session. */
+    private data class Review(
+        val changedOffline: Boolean = false,
+        val failed: SuggestionKey? = null,
+        val reviewed: Boolean = false,
+    )
+
+    private val review = MutableStateFlow(Review())
+
+    /** The proposed tags, which the menu of a suggestion says approving adds to the library. */
+    private val pendingFlow = articleRepository.observeVocabulary()
+        .map { entries -> entries.filter { it.state == TagRow.PENDING }.map { it.name }.toSet() }
+        .onStart { emit(emptySet()) }
+        .catch { error ->
+            Timber.e(error, "Could not read the tag vocabulary")
+            emit(emptySet())
+        }
+
+    private val onlineFlow = networkMonitor.isOnline
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
     // Tartlet Store implementation - Consolidated state
     private val _state = combine(
         combine(_selectedTag, _sortOption, tagsFlow) { tag, sort, tags ->
@@ -120,7 +150,11 @@ class ArticleListViewModel @Inject constructor(
             Triple(sheet, sync, tab)
         },
         libraryStatus.state,
-    ) { (selectedTag, sortOption, tagList), (actionSheet, databaseSync, selectedTab), library ->
+        combine(pendingFlow, onlineFlow, review) { pending, online, done ->
+            Triple(pending, online, done)
+        },
+    ) { (selectedTag, sortOption, tagList), (actionSheet, databaseSync, selectedTab), library,
+        (pending, online, review) ->
         ArticleListState(
             selectedTag = selectedTag,
             sortOption = sortOption,
@@ -130,6 +164,11 @@ class ArticleListViewModel @Inject constructor(
             selectedTab = selectedTab,
             library = library,
             tagsLoad = tagList.load,
+            pendingTags = pending,
+            offline = !online,
+            changedOffline = review.changedOffline,
+            failedSuggestion = review.failed,
+            reviewed = review.reviewed,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -263,6 +302,58 @@ class ArticleListViewModel @Inject constructor(
     }
 
     fun regenerateArticleDetails(itemId: String) = actions.regenerate(itemId)
+
+    /** Applies the suggested [tag] to the article [itemId]; a snackbar offers Undo. */
+    fun approveSuggestion(itemId: String, tag: String) = reviewSuggestion(itemId, tag, approve = true)
+
+    /** Dismisses the suggested [tag] of the article [itemId] for good; a snackbar offers Undo. */
+    fun dismissSuggestion(itemId: String, tag: String) = reviewSuggestion(itemId, tag, approve = false)
+
+    /** Takes back an approve or a dismiss. */
+    fun undoTagChange(change: TagChange) {
+        viewModelScope.launch {
+            try {
+                withContext(ioDispatcher) { articleRepository.undo(change) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Could not take back the tag change")
+                _event.emit(ArticleListEvent.ShowError(ErrorMessage.CHANGE_FAILED) { undoTagChange(change) })
+            }
+        }
+    }
+
+    /** Clears the error of the suggestion menu, as the menu closes. */
+    fun clearSuggestionError() = review.update { it.copy(failed = null) }
+
+    private fun reviewSuggestion(itemId: String, tag: String, approve: Boolean) {
+        viewModelScope.launch {
+            val change = try {
+                withContext(ioDispatcher) {
+                    if (approve) {
+                        articleRepository.approveSuggestion(itemId, tag)
+                    } else {
+                        articleRepository.dismissSuggestion(itemId, tag)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Could not change the suggested tag")
+                null
+            }
+            if (change == null) {
+                review.update { it.copy(failed = SuggestionKey(itemId, tag)) }
+                return@launch
+            }
+            val offline = !onlineFlow.value
+            review.update {
+                it.copy(failed = null, reviewed = true, changedOffline = it.changedOffline || offline)
+            }
+            val message = if (approve) addedTagMessage(tag) else dismissedTagMessage(tag)
+            _event.emit(ArticleListEvent.TagChanged(message) { undoTagChange(change) })
+        }
+    }
 
     private companion object {
         fun ArticleActionEvent.toListEvent(): ArticleListEvent = when (this) {

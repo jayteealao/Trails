@@ -1,5 +1,6 @@
 package com.jayteealao.trails.screens.articleList.actions
 
+import com.jayteealao.trails.common.NetworkMonitor
 import com.jayteealao.trails.data.ArticleRepository
 import com.jayteealao.trails.data.FakeLibraryStatus
 import com.jayteealao.trails.data.LibraryState
@@ -95,6 +96,7 @@ class RegenerateReadsThePageTest {
             FakeLibraryStatus(LibraryState(hasArticles = true)),
             { NetworkModule.provideUnfurler(client) },
             Dispatchers.Unconfined,
+            mockk<NetworkMonitor> { every { isOnline } returns flowOf(true) },
         )
         readsThePageEachTime(viewModel.event) { viewModel.regenerateArticleDetails("a") }
     }

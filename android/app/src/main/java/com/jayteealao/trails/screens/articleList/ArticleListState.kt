@@ -25,7 +25,20 @@ data class ArticleListState(
     val library: LibraryState = LibraryState(),
     /** Where reading [tags] stands. */
     val tagsLoad: TagsLoad = TagsLoad.LOADING,
+    /** The proposed tags the library does not hold yet; approving one adds it to the library. */
+    val pendingTags: Set<String> = emptySet(),
+    /** The phone is offline: the list says that tags and suggestions update when it is back. */
+    val offline: Boolean = false,
+    /** A tag was changed while offline: the offline line says the change syncs later. */
+    val changedOffline: Boolean = false,
+    /** The suggestion whose approve or dismiss failed; its menu shows the error. */
+    val failedSuggestion: SuggestionKey? = null,
+    /** The reader approved or dismissed a suggestion in this session. */
+    val reviewed: Boolean = false,
 )
+
+/** One suggested [tag] of the article [itemId]. */
+data class SuggestionKey(val itemId: String, val tag: String)
 
 /**
  * One-time events for ArticleListScreen
@@ -43,6 +56,9 @@ sealed interface ArticleListEvent {
 
     /** An article was deleted; [undo] takes it back. */
     data class ArticleDeleted(val undo: () -> Unit) : ArticleListEvent
+
+    /** A suggested tag was approved or dismissed, as [message] says; [undo] takes it back. */
+    data class TagChanged(val message: String, val undo: () -> Unit) : ArticleListEvent
 }
 
 enum class ArticleListTab(val label: String, val icon: @Composable () -> Unit) {
