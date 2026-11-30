@@ -89,12 +89,17 @@ fun TagChip(
     val filled = kind is TagChipKind.Applied || kind is TagChipKind.Selected
     val fade = tween<Color>(ColourMillis, easing = FastOutSlowInEasing)
     val container by animateColorAsState(
-        targetValue = if (filled) colors.primary.copy(alpha = 0.16f) else Color.Transparent,
+        targetValue = when {
+            filled -> colors.primary.copy(alpha = 0.16f)
+            // An available tag of the sheet sits on the surface-variant fill of the design.
+            kind == TagChipKind.Available -> colors.surfaceVariant
+            else -> Color.Transparent
+        },
         animationSpec = fade,
         label = "tagChipFill",
     )
     val label by animateColorAsState(
-        targetValue = if (filled) colors.primary else colors.onSurfaceVariant,
+        targetValue = if (filled || kind == TagChipKind.Available) colors.primary else colors.onSurfaceVariant,
         animationSpec = fade,
         label = "tagChipLabel",
     )
