@@ -145,6 +145,13 @@ The rules accept the exact tag docs that today's app writes (`itemId`, `tag`,
 `sortId: null`, `type: null`, merge-written in the same batch as the article),
 so the rules ship first, before any backend writer or app change.
 
+App versions released before this contract read every doc under `tags` as an
+applied tag and ignore `state`. Once the backend writes, such a version would
+show a `suggested` doc as a real tag and bring back a `removed` tombstone on
+its next restore. So `TAGGING_ENABLED` stays `false` until the app release that
+reads `state` is the oldest version still in use (Trails has one reader, who
+updates the app first); turn tagging on only after that release is installed.
+
 ## Adding or changing a field
 
 1. Update the tables above.

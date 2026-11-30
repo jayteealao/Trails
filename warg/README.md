@@ -717,6 +717,9 @@ Order of the first rollout, from `warg/`:
    reader's own tags.
 4. Set `TAGGING_ENABLED=true` in `cloud-functions/user-triggers/.env` and run
    `pnpm run deploy -- --functions-only`.
+   Do this only once every installed app reads the tag `state` (the release
+   with suggestion chips): an older app shows suggestions as applied tags and
+   brings back removed ones (`shared-types/TagSchema.md`, Ship order).
 5. Share one article and read its status doc and tag docs.
 
 #### Backfilling tags
