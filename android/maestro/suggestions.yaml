@@ -1,0 +1,55 @@
+# Suggested tags flow: see a suggestion on the list, approve it, take it back, dismiss it, then
+# open the tag sheet and check it has no on-device Refresh.
+# Fixture: the debug build on the Firebase emulator, signed in, with one article that holds two
+# applied tags and one suggested tag named verify-suggest, seeded as backend tag docs
+# (users/{uid}/articles/{id}/tags/{tag}: two with state applied, verify-suggest with state
+# suggested and origin auto) and synced to the phone.
+# Run: maestro test android/maestro/suggestions.yaml (set SUGGESTED or APPLIED when the fixture differs).
+appId: com.jayteealao.trails
+env:
+  SUGGESTED: verify-suggest
+  APPLIED: database
+---
+- launchApp
+# On the sign-in screen, browse local articles: the flow never creates an account.
+- runFlow:
+    when:
+      visible: "Skip Login (Browse Local Articles)"
+    commands:
+      - tapOn: "Skip Login (Browse Local Articles)"
+- assertVisible: "Home"
+- extendedWaitUntil:
+    visible: "Suggested tag: ${SUGGESTED}. Tap to approve or dismiss"
+    timeout: 15000
+- takeScreenshot: ac13-list
+
+# Approve, then Undo
+- tapOn: "Suggested tag: ${SUGGESTED}. Tap to approve or dismiss"
+- assertVisible: "Approve tag"
+- assertVisible: "Dismiss"
+- takeScreenshot: ac14-menu
+- tapOn: "Approve tag"
+- assertVisible: "Added tag “${SUGGESTED}”"
+- assertNotVisible: "Suggested tag: ${SUGGESTED}. Tap to approve or dismiss"
+- assertVisible: ${SUGGESTED}
+- takeScreenshot: ac14-approved
+- tapOn: "Undo"
+- extendedWaitUntil:
+    visible: "Suggested tag: ${SUGGESTED}. Tap to approve or dismiss"
+    timeout: 5000
+
+# Dismiss
+- tapOn: "Suggested tag: ${SUGGESTED}. Tap to approve or dismiss"
+- tapOn: "Dismiss"
+- assertVisible: "Dismissed “${SUGGESTED}”"
+- assertNotVisible: "Suggested tag: ${SUGGESTED}. Tap to approve or dismiss"
+- takeScreenshot: ac14-dismissed
+
+# The tag sheet, opened by an applied chip
+- tapOn: ${APPLIED}
+- assertVisible: "Manage tags"
+- assertVisible: "Selected tags"
+- assertNotVisible: "Refresh suggestions"
+- takeScreenshot: ac15-sheet
+- back
+- assertVisible: "Home"
