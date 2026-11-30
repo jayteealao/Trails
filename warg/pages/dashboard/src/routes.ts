@@ -14,6 +14,7 @@ import { onRequestGet as getRequests } from '../functions/api/requests';
 import { onRequestGet as getSignedUrl } from '../functions/api/signed-url';
 import { onRequestGet as getStats } from '../functions/api/stats';
 import { onRequestGet as getStream } from '../functions/api/stream/[id]';
+import { onRequestGet as getTaggingStats } from '../functions/api/tagging-stats';
 import { onRequestGet as getRequest } from '../functions/api/[id]';
 import { compareRoutes, type Route, type RouterEnv } from './router';
 
@@ -72,6 +73,7 @@ const TABLE: Route<DashboardEnv>[] = [
   { routePath: '/api/signed-url', mountPath: '/api', method: 'GET', modules: [getSignedUrl], middlewares: [] },
   { routePath: '/api/stats', mountPath: '/api', method: 'GET', modules: [getStats], middlewares: [] },
   { routePath: '/api/stream/:id', mountPath: '/api/stream', method: 'GET', modules: [getStream], middlewares: [] },
+  { routePath: '/api/tagging-stats', mountPath: '/api', method: 'GET', modules: [getTaggingStats], middlewares: [] },
   { routePath: '/api/:id', mountPath: '/api', method: 'GET', modules: [getRequest], middlewares: [] },
 ];
 
