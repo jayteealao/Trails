@@ -717,6 +717,27 @@ Order of the first rollout, from `warg/`:
    `pnpm run deploy -- --functions-only`.
 5. Share one article and read its status doc and tag docs.
 
+#### Backfilling tags
+
+The triggers tag new saves only. To tag the articles a reader saved before,
+run `tag-backfill` of `@warg/backfill-scripts` for that reader after their
+vocabulary is seeded (step 3 above; tagging may be on or off):
+
+1. Read `TYPESAFE_API_KEY` and `GEMINI_API_KEY` from Secret Manager into the
+   shell, and set `BACKFILL_PROJECT_ID=trails-e428e`.
+2. From `cloud-functions/backfill-scripts`, after a build, run a dry run on a
+   sample: `node --env-file=../user-triggers/.env dist/tag-backfill.js --user <uid> --limit 50`.
+   It writes nothing, and its report (`tmp/tag-backfill-<time>.md`) shows what
+   each article would get, where the reader's own tags score against the bars,
+   and the projected cost of the whole library.
+3. Tune the bars in `cloud-functions/user-triggers/.env` if the calibration
+   asks for it, and dry-run again.
+4. Run it with `--apply`. Run it again whenever it exits 1: it skips the
+   articles already tagged.
+
+The backfill-scripts README ("Tag backfill") has the flags, the report and the
+exit codes.
+
 ## Merging duplicate shared articles
 
 Older shares of one link with different tracking parameters (`utm_*`, `fbclid`,
