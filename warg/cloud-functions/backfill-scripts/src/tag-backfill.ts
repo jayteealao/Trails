@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import process from 'node:process';
 
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { readTaggingConfig, type TaggingConfig } from '@warg/user-triggers/dist/shared/tagging/config.js';
 import { makeTaggingDeps } from '@warg/user-triggers/dist/shared/tagging/deps.js';
 import {
@@ -152,25 +152,46 @@ export async function backfillTags(db: Firestore, options: BackfillOptions, deps
   // A run article holds its place in the order of the library until its run ends.
   const slots: Array<ArticleRow | undefined> = [];
   const candidates: Array<{ candidate: Candidate; row: number }> = [];
+  // The status and manual tags of each article are read SCAN_BATCH at a time,
+  // in parallel; the rows keep the order of the library.
+  const scan = async (docs: QueryDocumentSnapshot[]): Promise<void> => {
+    const scanned = await Promise.all(
+      docs.map(async (doc) => {
+        const data = doc.data();
+        const [manualTags, status] = await Promise.all([
+          readManualTags(db, uid, doc.id),
+          readTaggingStatus(db, uid, doc.id),
+        ]);
+        return { doc, data, manualTags, status };
+      })
+    );
+    for (const { doc, data, manualTags, status } of scanned) {
+      const title = text(data['title']);
+      const canonicalId = text(data['canonicalId']);
+      let skip: ArticleSkip | undefined;
+      if (isDeleted(data)) skip = 'deleted';
+      else if (canonicalId === '') skip = 'unlinked';
+      else if (status === 'tagged') skip = 'already_tagged';
+      if (skip) {
+        slots.push(skipRow({ itemId: doc.id, title, manualTags, skip }));
+        continue;
+      }
+      candidates.push({ candidate: { itemId: doc.id, title, canonicalId, manualTags }, row: slots.length });
+      slots.push(undefined);
+    }
+  };
   let read = 0;
+  let batch: QueryDocumentSnapshot[] = [];
   for await (const doc of streamUserArticles(db, uid, options.pageSize)) {
     if (read >= options.limit) break;
     read++;
-    const data = doc.data();
-    const title = text(data['title']);
-    const manualTags = await readManualTags(db, uid, doc.id);
-    const canonicalId = text(data['canonicalId']);
-    let skip: ArticleSkip | undefined;
-    if (isDeleted(data)) skip = 'deleted';
-    else if (canonicalId === '') skip = 'unlinked';
-    else if ((await readTaggingStatus(db, uid, doc.id)) === 'tagged') skip = 'already_tagged';
-    if (skip) {
-      slots.push(skipRow({ itemId: doc.id, title, manualTags, skip }));
-      continue;
+    batch.push(doc);
+    if (batch.length >= SCAN_BATCH) {
+      await scan(batch);
+      batch = [];
     }
-    candidates.push({ candidate: { itemId: doc.id, title, canonicalId, manualTags }, row: slots.length });
-    slots.push(undefined);
   }
+  await scan(batch);
 
   const mode = apply ? 'write' : 'dry-run';
   const results = await runPool(
@@ -211,6 +232,8 @@ export async function backfillTags(db: Firestore, options: BackfillOptions, deps
 /** The keys the run needs, read from the operator's environment. */
 export const KEY_NAMES = ['TYPESAFE_API_KEY', 'GEMINI_API_KEY'] as const;
 
+/** Articles whose status and manual tags are read in parallel during the scan. */
+const SCAN_BATCH = 20;
 const DEFAULT_CONCURRENCY = 2;
 const MAX_CONCURRENCY = 8;
 const DEFAULT_PAGE_SIZE = 250;
