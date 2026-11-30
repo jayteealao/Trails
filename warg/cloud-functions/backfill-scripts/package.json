@@ -18,7 +18,8 @@
     "cleanup": "node dist/debug-logs-cleanup.js",
     "merge": "node dist/merge-pass-a.js",
     "rederive": "node dist/rederive-pass-b.js",
-    "seed-vocabulary": "node dist/vocabulary-seed.js"
+    "seed-vocabulary": "node dist/vocabulary-seed.js",
+    "tag": "node dist/tag-backfill.js"
   },
   "dependencies": {
     "firebase-admin": "14.5.0"
