@@ -4,7 +4,7 @@ import { withinRetryWindow } from '../handler.js';
 import { TAGGING_RETRY_WINDOW_MS, TaggingConfigError, readTaggingConfig, type TaggingConfig } from './config.js';
 import { GeminiRejectedError, GeminiUnavailableError, type GeminiReply, type GeminiRequest } from './gemini-client.js';
 import { buildDescriptionRequest, parseDescription } from './gemini-prompts.js';
-import { logGeminiCall, logTagDescriptionBuilt, type DescriptionBuildOutcome } from './log.js';
+import { logGeminiCall, logTagDescriptionBuilt, redactDetail, type DescriptionBuildOutcome } from './log.js';
 import { truncateText } from './questions.js';
 import { addGeminiUsage, emptyUsage, type ModelUsage } from './run.js';
 import { TaggingRetryError } from './triggers.js';
@@ -134,8 +134,9 @@ export async function buildTagDescription(
   const entryRef = db.collection('users').doc(uid).collection(TAG_VOCABULARY_COLLECTION).doc(name);
   let sourceArticleCount = 0;
   let usage: ModelUsage | undefined = undefined;
-  const done = (outcome: DescriptionBuildOutcome, chars = 0, retryable = false): DescriptionOutcome => {
-    logTagDescriptionBuilt({ uid, name, sourceArticleCount, chars, outcome });
+  const done = (outcome: DescriptionBuildOutcome, chars = 0, retryable = false, error?: unknown): DescriptionOutcome => {
+    const detail = error === undefined ? {} : { detail: redactDetail(error) };
+    logTagDescriptionBuilt({ uid, name, sourceArticleCount, chars, outcome, ...detail });
     return usage === undefined ? { outcome, retryable } : { outcome, retryable, usage };
   };
 
@@ -143,7 +144,7 @@ export async function buildTagDescription(
   try {
     config = (deps.config ?? readTaggingConfig)();
   } catch (error) {
-    if (error instanceof TaggingConfigError) return done('failed');
+    if (error instanceof TaggingConfigError) return done('failed', 0, false, error);
     throw error;
   }
 
@@ -161,9 +162,9 @@ export async function buildTagDescription(
   } catch (error) {
     if (error instanceof GeminiUnavailableError || error instanceof GeminiRejectedError) {
       logGeminiCall({ ...callLog, status: error.status, retries: error.retries, latencyMs: error.latencyMs });
-      return done('failed', 0, error instanceof GeminiUnavailableError);
+      return done('failed', 0, error instanceof GeminiUnavailableError, error);
     }
-    if (error instanceof TaggingConfigError) return done('failed');
+    if (error instanceof TaggingConfigError) return done('failed', 0, false, error);
     throw error;
   }
   logGeminiCall({ ...callLog, status: reply.status, retries: reply.retries, latencyMs: reply.latencyMs });

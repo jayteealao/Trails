@@ -24,6 +24,17 @@ export function tagHash(name: string): string {
   return shortHash(name);
 }
 
+/**
+ * The message of a failure, safe for a log line: any Firestore path under
+ * `users/` loses its ids (a uid, an item id or a tag name), and the text is
+ * cut to 300 characters. Config errors name only the bad param, model and
+ * text errors only a status, so nothing else in them is private.
+ */
+export function redactDetail(error: unknown): string {
+  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  return message.replace(/users\/[^\s'"`]+/g, 'users/<redacted>').slice(0, 300);
+}
+
 /** What became of a new-tag proposal. */
 export type ProposalOutcome = 'written' | 'below_bar' | 'duplicate' | 'rejected';
 
@@ -107,6 +118,8 @@ export function logTagDescriptionBuilt(fields: {
   sourceArticleCount: number;
   chars: number;
   outcome: DescriptionBuildOutcome;
+  /** Why a failed build failed, from `redactDetail`. */
+  detail?: string;
 }): void {
   emit(fields.outcome === 'failed' ? 'ERROR' : 'INFO', {
     event: 'tag_description_built',
@@ -115,6 +128,7 @@ export function logTagDescriptionBuilt(fields: {
     source_article_count: fields.sourceArticleCount,
     chars: fields.chars,
     outcome: fields.outcome,
+    detail: fields.detail ?? null,
   });
 }
 
@@ -149,6 +163,8 @@ export function logTaggingRun(fields: {
   durationMs: number;
   /** Whether a later delivery of the event may pass a failed run. */
   retryable?: boolean;
+  /** Why a failed run failed, from `redactDetail`. */
+  detail?: string;
 }): void {
   emit(runSeverity(fields.outcome, fields.retryable), {
     event: 'tagging_run',
@@ -167,6 +183,7 @@ export function logTaggingRun(fields: {
     gemini_called: fields.geminiCalled,
     proposal_outcome: fields.proposalOutcome ?? null,
     duration_ms: fields.durationMs,
+    detail: fields.detail ?? null,
   });
 }
 

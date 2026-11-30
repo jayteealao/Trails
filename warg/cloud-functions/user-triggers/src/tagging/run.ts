@@ -22,7 +22,7 @@ import { decideTag, noneFit, taggingStartGate } from './decide.js';
 import { GeminiRejectedError, GeminiUnavailableError, type GeminiReply, type GeminiRequest } from './gemini-client.js';
 import { buildProposalRequest, parseProposal } from './gemini-prompts.js';
 import { JevRejectedError, JevUnavailableError, type JevAnswer, type JevRequest } from './jev-client.js';
-import { logGeminiCall, logJevCall, logTaggingRun, type ProposalOutcome, type TaggingTrigger } from './log.js';
+import { logGeminiCall, logJevCall, logTaggingRun, redactDetail, type ProposalOutcome, type TaggingTrigger } from './log.js';
 import {
   ANY_FIT_KEY,
   NEW_TAG_KEY,
@@ -409,7 +409,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   let writes: PlannedWrite[] = [];
   const usage = emptyUsage();
 
-  const finish = async (core: OutcomeCore, writeTheStatus = true): Promise<TaggingOutcome> => {
+  const finish = async (core: OutcomeCore, writeTheStatus = true, detail?: string): Promise<TaggingOutcome> => {
     if (writeTheStatus && !dryRun && core.outcome !== 'tagged') {
       await writeStatus(db, uid, itemId, core.outcome, core.reason, now());
     }
@@ -425,13 +425,14 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
       ...(proposal === undefined ? {} : { proposalOutcome: proposal.outcome }),
       durationMs: now() - started,
       retryable: core.retryable,
+      ...(detail === undefined ? {} : { detail }),
     });
     return { ...core, scores, ...(proposal === undefined ? {} : { proposal }), writes, usage };
   };
   const fail = (error: unknown) => {
     const failure = classifyFailure(error);
     if (!failure) throw error;
-    return finish({ outcome: 'failed', reason: failure.reason, retryable: failure.retryable, counts });
+    return finish({ outcome: 'failed', reason: failure.reason, retryable: failure.retryable, counts }, true, redactDetail(error));
   };
 
   let config: TaggingConfig;
