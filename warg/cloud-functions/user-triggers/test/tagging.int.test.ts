@@ -244,6 +244,16 @@ describe('tagging run on the emulator', () => {
     expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'jev_unavailable' });
   });
 
+  it('a 2xx Jev reply that answers no question fails the run with jev_rejected and asks Gemini nothing', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const gemini = fakeGemini();
+    await readiness(after, deps(fakeJev({ scores: {} }), fakeText(), {}, gemini));
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'jev_rejected' });
+    expect(gemini.requests).toHaveLength(0);
+    expect(Object.keys(await tagDocs(U1, ITEM1))).toHaveLength(0);
+  });
+
   it('AC-6: after the retry window the failure is recorded as retry_exhausted and nothing is thrown', async () => {
     const after = await seedShared();
     await seedSaver(U1, ITEM1, { rust: 'approved' });

@@ -461,20 +461,30 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
 
   const article = { title: articleTitle(sharedArticle), text };
 
-  /** One Jev request; a failure is logged as a `jev_call` and thrown on. */
+  /**
+   * One Jev request; a failure is logged as a `jev_call` and thrown on. A 2xx
+   * reply with no usable answer to any question (a changed reply shape, or
+   * every value out of range) is a rejection too, so it never reads as "no
+   * tag fits" and never leads to a Gemini proposal.
+   */
   const ask = async (request: JevRequest): Promise<JevAnswer> => {
     const callLog = { itemId, model: config.model, questionCount: Object.keys(request.questions).length, inputChars: text.length };
+    let reply: JevAnswer;
     try {
-      const reply = await deps.askJev(request, config);
+      reply = await deps.askJev(request, config);
       logJevCall({ ...callLog, status: reply.status, retries: reply.retries, latencyMs: reply.latencyMs });
       addJevUsage(usage, request, reply);
-      return reply;
     } catch (error) {
       if (error instanceof JevUnavailableError || error instanceof JevRejectedError) {
         logJevCall({ ...callLog, status: error.status, retries: error.retries, latencyMs: error.latencyMs });
       }
       throw error;
     }
+    const asked = Object.keys(request.questions);
+    if (asked.length > 0 && asked.every((key) => reply.answers[key] === undefined)) {
+      throw new JevRejectedError(reply.status, `the reply answered none of ${asked.length} questions`, reply.retries, reply.latencyMs);
+    }
+    return reply;
   };
 
   // An empty vocabulary has no tag to score: the run goes straight to a proposal.
