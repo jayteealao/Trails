@@ -5,5 +5,12 @@
     "outDir": "dist/shared",
     "rootDir": "src"
   },
-  "include": ["src/link.ts", "src/gateway-client.ts", "src/tagging/vocabulary-seed.ts"]
+  "include": [
+    "src/link.ts",
+    "src/gateway-client.ts",
+    "src/tagging/vocabulary-seed.ts",
+    "src/tagging/run.ts",
+    "src/tagging/description.ts",
+    "src/tagging/deps.ts"
+  ]
 }
