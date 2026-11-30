@@ -74,6 +74,7 @@ import com.jayteealao.trails.screens.components.copyLink
 import com.jayteealao.trails.screens.components.openInBrowser
 import com.jayteealao.trails.screens.components.shareArticle
 import com.jayteealao.trails.screens.components.showDeleted
+import com.jayteealao.trails.screens.components.showTagChange
 import com.jayteealao.trails.screens.components.showError
 import com.jayteealao.trails.screens.preview.rememberPreviewArticles
 import com.jayteealao.trails.screens.theme.TrailsTheme
@@ -130,6 +131,12 @@ fun ArticleListScreen(
     viewStore.handle<ArticleListEvent.ArticleDeleted> { event ->
         scope.launch {
             snackbarHostState.showDeleted(event.undo)
+        }
+    }
+
+    viewStore.handle<ArticleListEvent.TagChanged> { event ->
+        scope.launch {
+            snackbarHostState.showTagChange(event.message, event.undo)
         }
     }
 
