@@ -24,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,7 +40,6 @@ import com.jayteealao.trails.screens.components.NoticeAction
 import com.jayteealao.trails.screens.components.NoticeActionStyle
 import com.jayteealao.trails.screens.components.TRY_AGAIN
 import com.jayteealao.trails.screens.components.showError
-import com.jayteealao.trails.screens.tagManagement.TagSuggestionUiState
 import io.yumemi.tartlet.ViewStore
 import io.yumemi.tartlet.rememberViewStore
 
@@ -113,18 +111,9 @@ private fun TagManagementContent(
     article: ArticleItem,
     viewStore: ViewStore<TagManagementState, TagManagementEvent, TagManagementViewModel>,
 ) {
-    // Local state for tag management — mutableStateMapOf so Compose observes mutations
-    val tagStates = remember(article.itemId) {
-        mutableStateMapOf<String, Boolean>().apply {
-            article.tags.forEach { tag ->
-                if (tag.isNotBlank()) put(tag, true)
-            }
-        }
-    }
+    val state = viewStore.state
+    val appliedNames = state.applied.map { it.name }
     var newTagText by remember { mutableStateOf("") }
-
-    val tagSuggestionState: TagSuggestionUiState = viewStore.state.tagSuggestionStates[article.itemId]
-        ?: TagSuggestionUiState()
 
     Column(
         modifier = Modifier
@@ -154,45 +143,15 @@ private fun TagManagementContent(
             )
             Button(
                 onClick = {
-                    val trimmed = newTagText.trim()
-                    if (trimmed.isNotBlank()) {
-                        // Case-insensitive duplicate check against local state and all known tags
-                        val allKnownTags = tagStates.keys + viewStore.state.tags
-                        val existingKey = allKnownTags.firstOrNull {
-                            it.equals(trimmed, ignoreCase = true)
-                        }
-                        if (existingKey != null) {
-                            // Select the existing tag instead of creating a duplicate
-                            tagStates[existingKey] = true
-                            viewStore.action { updateTag(article.itemId, existingKey, true) }
-                        } else {
-                            tagStates[trimmed] = true
-                            viewStore.action { updateTag(article.itemId, trimmed, true) }
-                        }
-                        newTagText = ""
-                    }
+                    viewStore.action { if (addNewTag(article.itemId, newTagText)) newTagText = "" }
                 }
             ) {
                 Text(text = "Add")
             }
         }
 
-        // Tag suggestions section
-        TagSuggestionsContent(
-            tagSuggestionState = tagSuggestionState,
-            isTagSelected = { tag -> tagStates[tag] == true },
-            onToggleSuggestion = { suggestion, newValue ->
-                tagStates[suggestion] = newValue
-                viewStore.action { updateTag(article.itemId, suggestion, newValue) }
-            },
-            onRequestTagSuggestions = {
-                viewStore.action { requestTagSuggestions(article) }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-
         // Selected tags section
-        val selectedTags = tagStates.filterValues { it }.keys.toList().sorted()
+        val selectedTags = appliedNames
         if (selectedTags.isNotEmpty()) {
             Text(
                 text = "Selected tags",
@@ -208,7 +167,6 @@ private fun TagManagementContent(
                     FilterChip(
                         selected = true,
                         onClick = {
-                            tagStates[tag] = false
                             viewStore.action { updateTag(article.itemId, tag, false) }
                         },
                         label = {
@@ -237,15 +195,14 @@ private fun TagManagementContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val availableUnselectedTags = (tagStates.keys + viewStore.state.tags)
-                .toSet()
-                .filter { tagStates[it] != true }
+            val availableUnselectedTags = state.tags
+                .filter { it !in appliedNames && it !in state.suggested }
+                .distinct()
                 .sorted()
             availableUnselectedTags.forEach { tag ->
                 FilterChip(
                     selected = false,
                     onClick = {
-                        tagStates[tag] = true
                         viewStore.action { updateTag(article.itemId, tag, true) }
                     },
                     label = {

@@ -37,11 +37,13 @@ class TagManagementScreenTest {
     private val article = ArticleItem(itemId = "a", title = "A river in winter", url = "https://example.com/a", tagsString = "")
     private val repository = mockk<ArticleRepository>(relaxed = true) {
         every { allTags() } returns flowOf(listOf("rivers"))
+        every { observeTagRows(any()) } returns flowOf(emptyList())
+        every { observeVocabulary() } returns flowOf(emptyList())
     }
     private val dao = mockk<ArticleDao>()
 
     private fun show() {
-        val viewModel = TagManagementViewModel(repository, dao, mockk(relaxed = true), Dispatchers.Unconfined)
+        val viewModel = TagManagementViewModel(repository, dao, Dispatchers.Unconfined)
         rule.setContent {
             TrailsTheme(darkTheme = false) {
                 TagManagementScreen(articleId = "a", tagManagementViewModel = viewModel)
