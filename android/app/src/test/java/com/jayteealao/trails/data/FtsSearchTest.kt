@@ -20,6 +20,7 @@ import android.content.Context
 import com.jayteealao.trails.data.local.database.ArticleDao
 import com.jayteealao.trails.data.models.ArticleItem
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
+import io.mockk.mockk
 import io.mockk.MockKAnnotations
 import io.mockk.clearAllMocks
 import io.mockk.coEvery
@@ -58,6 +59,7 @@ class FtsSearchTest {
             articleDao = articleDao,
             firestoreSyncManager = firestoreSyncManager,
             coroutineScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher()),
+            summaryScheduler = mockk(relaxed = true),
         )
     }
 

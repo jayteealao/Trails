@@ -36,6 +36,7 @@ import com.jayteealao.trails.data.search.FtsMatchQuery
 import com.jayteealao.trails.network.ArticleData
 import com.jayteealao.trails.network.ArticleTags
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
+import com.jayteealao.trails.sync.workers.ArticleSummaryScheduler
 import com.jayteealao.trails.sync.workers.FirestoreRestoreWorker
 import com.jayteealao.trails.sync.workers.FirestoreSyncWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -123,6 +124,12 @@ interface ArticleRepository: Syncable {
      */
     suspend fun storeSummary(itemId: String, summary: String): Boolean
 
+    /**
+     * Asks for a background summary of the article when it exists, is not deleted, has an address
+     * and has no excerpt, and returns whether it asked. An article with an excerpt never asks.
+     */
+    suspend fun requestSummaryIfMissing(itemId: String): Boolean
+
     override fun synchronize()
 
     suspend fun getArticleById(itemId: String): Article?
@@ -185,6 +192,7 @@ class ArticleRepositoryImpl @Inject constructor(
     private val articleDao: ArticleDao,
     private val firestoreSyncManager: FirestoreSyncManager,
     @ApplicationScope private val coroutineScope: CoroutineScope,
+    private val summaryScheduler: ArticleSummaryScheduler,
 ) : ArticleRepository {
 
 //    override fun pockets(): PagingSource<Int, ArticleItem> = pocketDao.getArticles()
@@ -373,6 +381,14 @@ class ArticleRepositoryImpl @Inject constructor(
 
     override suspend fun storeSummary(itemId: String, summary: String): Boolean =
         articleDao.updateExcerptIfBlank(itemId, summary, System.currentTimeMillis()) > 0
+
+    override suspend fun requestSummaryIfMissing(itemId: String): Boolean {
+        val article = articleDao.getArticleById(itemId) ?: return false
+        val hasUrl = !article.url.isNullOrBlank() || !article.givenUrl.isNullOrBlank()
+        if (article.deletedAt != null || !hasUrl || !article.excerpt.isNullOrBlank()) return false
+        summaryScheduler.request(itemId)
+        return true
+    }
 
     /**
      * Searches the local library: every typed word or quoted phrase matches (any of them),

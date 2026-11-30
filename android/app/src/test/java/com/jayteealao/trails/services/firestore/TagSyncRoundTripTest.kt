@@ -12,6 +12,7 @@ import com.jayteealao.trails.network.ArticleTags
 import com.jayteealao.trails.testing.JvmRoomDatabase
 import com.jayteealao.trails.testing.MapBackedFirestore
 import com.jayteealao.trails.testing.TestLocalDataOwner
+import io.mockk.mockk
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.spyk
@@ -82,6 +83,7 @@ class TagSyncRoundTripTest {
             articleDao = dao,
             firestoreSyncManager = manager,
             coroutineScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher()),
+            summaryScheduler = mockk(relaxed = true),
         )
     }
 

@@ -6,6 +6,7 @@ import android.content.Context
 import com.jayteealao.trails.data.local.database.Article
 import com.jayteealao.trails.data.local.database.ArticleDao
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
+import io.mockk.mockk
 import io.mockk.MockKAnnotations
 import io.mockk.clearAllMocks
 import io.mockk.coEvery
@@ -64,6 +65,7 @@ class ArticleTextRankingTest {
             articleDao = articleDao,
             firestoreSyncManager = firestoreSyncManager,
             coroutineScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher()),
+            summaryScheduler = mockk(relaxed = true),
         )
     }
 

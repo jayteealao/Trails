@@ -80,6 +80,7 @@ class DefaultArticleRepositoryTest {
             articleDao = articleDao,
             firestoreSyncManager = firestoreSyncManager,
             coroutineScope = CoroutineScope(SupervisorJob() + testDispatcher),
+            summaryScheduler = mockk(relaxed = true),
         )
     }
 
