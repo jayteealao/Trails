@@ -143,6 +143,32 @@
             </div>
           </div>
 
+          <!-- Tagging outcomes of the last 24 hours -->
+          <section id="taggingCard" aria-label="Tagging, last 24 hours">
+            <div class="metrics-row">
+              <div class="metric-card metric-success">
+                <div class="metric-value" id="statTagged">--</div>
+                <div class="metric-label">Tagged · 24h</div>
+              </div>
+              <div class="metric-card metric-warn">
+                <div class="metric-value" id="statTaggingFailed">--</div>
+                <div class="metric-label">Tagging Failed · 24h</div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-value" id="statTaggingSkipped">--</div>
+                <div class="metric-label">Tagging Skipped · 24h</div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">Top Tagging Failure Reasons · 24h</span>
+              </div>
+              <div class="card-body card-body-flush" id="taggingReasons">
+                <div class="empty-state">Loading</div>
+              </div>
+            </div>
+          </section>
+
           <!-- Stage Distribution -->
           <div class="card" id="segmentedBarContainer">
             <div class="card-header">
