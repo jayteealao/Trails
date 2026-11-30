@@ -74,7 +74,7 @@ test('a readable article goes ahead with the text path, whatever the vocabulary'
 // --- none fit ---
 
 const fit = (anyFit: number | undefined, probabilities: (number | undefined)[], vocabularySize = probabilities.length) =>
-  noneFit({ vocabularySize, anyFit, probabilities, suggestThreshold: 0.5 });
+  noneFit({ vocabularySize, anyFit, probabilities, suggestThreshold: 0.5, anyFitThreshold: 0.5 });
 
 test('an empty vocabulary means none fit', () => {
   assert.equal(fit(undefined, [], 0), true);
@@ -109,6 +109,8 @@ const NAMES = [
   'NEW_TAG_THRESHOLD',
   'TAG_NAME_MAX_CHARS',
   'DESCRIPTION_SOURCE_ARTICLES',
+  'ANY_FIT_THRESHOLD',
+  'MAX_TAGS_PER_RUN',
 ];
 
 function withEnv(values: Record<string, string>, fn: () => void) {
@@ -140,6 +142,8 @@ test('with no values set the config is the defaults, with tagging off', withEnv(
     newTagThreshold: 0.9,
     tagNameMaxChars: 32,
     descriptionSourceArticles: 5,
+    anyFitThreshold: 0.5,
+    maxTagsPerRun: 400,
   });
 }));
 
@@ -163,6 +167,8 @@ for (const [name, value] of [
   ['NEW_TAG_THRESHOLD', 'sure'],
   ['TAG_NAME_MAX_CHARS', '-1'],
   ['DESCRIPTION_SOURCE_ARTICLES', '-3'],
+  ['ANY_FIT_THRESHOLD', '2'],
+  ['MAX_TAGS_PER_RUN', '-5'],
 ] as const) {
   test(`${name}=${value} throws TaggingConfigError naming the param`, withEnv({ [name]: value }, () => {
     assert.throws(() => readTaggingConfig(), (error: unknown) => {

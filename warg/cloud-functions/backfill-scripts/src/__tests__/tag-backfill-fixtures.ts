@@ -28,6 +28,8 @@ export const CONFIG: TaggingConfig = {
   newTagThreshold: 0.9,
   tagNameMaxChars: 32,
   descriptionSourceArticles: 5,
+  anyFitThreshold: 0.5,
+  maxTagsPerRun: 400,
 };
 
 export const POOL: PoolOptions = { concurrency: 2, maxRounds: 4, baseBackoffMs: 30_000, maxBackoffMs: 600_000, sleep: async () => {} };

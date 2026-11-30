@@ -40,13 +40,10 @@ export function taggingStartGate(
   return { run: true, gcsPath };
 }
 
-/** Below it, the answer to "does any tag fit?" is a no. */
-const ANY_FIT_BAR = 0.5;
-
 /**
  * Whether none of the reader's tags fit the article, so a new tag is
  * proposed: the vocabulary is empty, or the "does any tag fit?" answer is
- * below 0.5, or no tag (tombstoned or not) reaches the suggest bar. A missing
+ * below `anyFitThreshold`, or no tag (tombstoned or not) reaches the suggest bar. A missing
  * "any fit" answer decides nothing on its own; the bar still applies.
  */
 export function noneFit(input: {
@@ -54,9 +51,10 @@ export function noneFit(input: {
   anyFit: number | undefined;
   probabilities: readonly (number | undefined)[];
   suggestThreshold: number;
+  anyFitThreshold: number;
 }): boolean {
   if (input.vocabularySize === 0) return true;
-  if (input.anyFit !== undefined && input.anyFit < ANY_FIT_BAR) return true;
+  if (input.anyFit !== undefined && input.anyFit < input.anyFitThreshold) return true;
   return !input.probabilities.some((p) => p !== undefined && Number.isFinite(p) && p >= input.suggestThreshold);
 }
 

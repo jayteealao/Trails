@@ -21,6 +21,8 @@ export const TAGGING_DEFAULTS = {
   newTagThreshold: '0.9',
   tagNameMaxChars: 32,
   descriptionSourceArticles: 5,
+  anyFitThreshold: '0.5',
+  maxTagsPerRun: 400,
 } as const;
 
 export const TAGGING_ENABLED = defineBoolean('TAGGING_ENABLED', {
@@ -68,6 +70,15 @@ export const DESCRIPTION_SOURCE_ARTICLES = defineInt('DESCRIPTION_SOURCE_ARTICLE
   description: 'How many of the reader’s articles that carry a tag are read to write its description.',
 });
 
+export const ANY_FIT_THRESHOLD = defineString('ANY_FIT_THRESHOLD', {
+  default: TAGGING_DEFAULTS.anyFitThreshold,
+  description: 'Below this answer to "does any of the reader’s tags fit?" a new tag is proposed (a number in (0, 1]).',
+});
+export const MAX_TAGS_PER_RUN = defineInt('MAX_TAGS_PER_RUN', {
+  default: TAGGING_DEFAULTS.maxTagsPerRun,
+  description: 'The most vocabulary entries scored in one run, so one transaction holds every write.',
+});
+
 /**
  * How long a tagging run that failed for a passing reason (the model service
  * busy or down, the article text unreadable) keeps being retried by
@@ -90,6 +101,10 @@ export interface TaggingConfig {
   newTagThreshold: number;
   tagNameMaxChars: number;
   descriptionSourceArticles: number;
+  /** Below it, the answer to "does any tag fit?" is a no and a new tag is proposed. */
+  anyFitThreshold: number;
+  /** At most this many vocabulary entries are scored in one run. */
+  maxTagsPerRun: number;
 }
 
 /** A tagging param holds a value that the run cannot use. The message names the param. */
@@ -143,6 +158,11 @@ export function readTaggingConfig(): TaggingConfig {
     DESCRIPTION_SOURCE_ARTICLES.name,
     DESCRIPTION_SOURCE_ARTICLES.value() || TAGGING_DEFAULTS.descriptionSourceArticles
   );
+  const anyFitThreshold = parseThreshold(
+    ANY_FIT_THRESHOLD.name,
+    ANY_FIT_THRESHOLD.value() || TAGGING_DEFAULTS.anyFitThreshold
+  );
+  const maxTagsPerRun = positiveInt(MAX_TAGS_PER_RUN.name, MAX_TAGS_PER_RUN.value() || TAGGING_DEFAULTS.maxTagsPerRun);
   return {
     enabled: TAGGING_ENABLED.value(),
     model: JEV_MODEL.value() || TAGGING_DEFAULTS.model,
@@ -155,5 +175,7 @@ export function readTaggingConfig(): TaggingConfig {
     newTagThreshold: newTag,
     tagNameMaxChars,
     descriptionSourceArticles,
+    anyFitThreshold,
+    maxTagsPerRun,
   };
 }

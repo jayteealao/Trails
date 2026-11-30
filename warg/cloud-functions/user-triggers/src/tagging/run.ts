@@ -49,9 +49,6 @@ import { TextUnavailableError } from './readability-text.js';
  * reads and model calls, writes nothing, and reports the writes it would make.
  */
 
-/** At most this many vocabulary entries are scored in one run, so one transaction holds every write. */
-export const MAX_TAGS_PER_RUN = 400;
-
 export interface TaggingDeps {
   /** The configuration, read at call time (default: the deploy params). */
   config?: () => TaggingConfig;
@@ -232,13 +229,14 @@ export async function writeStatus(
 
 /**
  * The reader's vocabulary: every entry with a usable name and state, at most
- * `MAX_TAGS_PER_RUN`. An entry with no stored description takes its
+ * `maxTagsPerRun`. An entry with no stored description takes its
  * description from `descriptions`, when it has one there.
  */
 async function readVocabulary(
   db: Firestore,
   uid: string,
-  descriptions: ReadonlyMap<string, string> | undefined
+  descriptions: ReadonlyMap<string, string> | undefined,
+  maxTagsPerRun: number
 ): Promise<{ entries: VocabularyEntry[]; dropped: number }> {
   const snap = await db.collection('users').doc(uid).collection(TAG_VOCABULARY_COLLECTION).get();
   const entries: VocabularyEntry[] = [];
@@ -247,7 +245,7 @@ async function readVocabulary(
     const data = doc.data();
     const name = typeof data['name'] === 'string' ? data['name'] : doc.id;
     const state = VOCABULARY_STATES.find((s) => s === data['state']);
-    if (!state || !isUsableTagName(name) || entries.length >= MAX_TAGS_PER_RUN) {
+    if (!state || !isUsableTagName(name) || entries.length >= maxTagsPerRun) {
       dropped++;
       continue;
     }
@@ -447,7 +445,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   const gate = taggingStartGate(config, sharedArticle);
   if ('skip' in gate) return finish({ outcome: 'skipped', reason: gate.skip, retryable: false, counts });
 
-  const vocabulary = await readVocabulary(db, uid, descriptions);
+  const vocabulary = await readVocabulary(db, uid, descriptions, config.maxTagsPerRun);
   counts = {
     ...counts,
     vocabSize: vocabulary.entries.length,
@@ -512,6 +510,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
       anyFit: answers[ANY_FIT_KEY],
       probabilities: [...keyToTag.keys()].map((key) => answers[key]),
       suggestThreshold: config.suggestThreshold,
+      anyFitThreshold: config.anyFitThreshold,
     })
   ) {
     geminiCalled = true;
