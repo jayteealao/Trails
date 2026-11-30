@@ -6,7 +6,9 @@ import com.jayteealao.trails.data.ArticleRepositoryImpl
 import com.jayteealao.trails.data.local.database.AppDatabase
 import com.jayteealao.trails.data.local.database.Article
 import com.jayteealao.trails.data.local.database.ArticleDao
+import com.jayteealao.trails.data.local.database.SyncCursor
 import com.jayteealao.trails.data.local.database.TagRow
+import com.jayteealao.trails.data.local.database.TagVocabularyEntry
 import com.jayteealao.trails.data.models.ArticleItem
 import com.jayteealao.trails.network.ArticleTags
 import com.jayteealao.trails.testing.JvmRoomDatabase
@@ -35,8 +37,9 @@ import org.robolectric.annotation.Config
 /**
  * Tags written by the backend reach the phone by the incremental pull, and a tag the reader
  * removed or a suggestion the reader dismissed stays removed through a pull, a push and a
- * full-sync restore. Real database, real backup service and sync manager, Firestore faked
- * by a map of docs; only the user-meta reads of a push are stubbed.
+ * full-sync restore. The first push after the upgrade creates the seeded tag list entries the
+ * server lacks and keeps every entry it already holds. Real database, real backup service and
+ * sync manager, Firestore faked by a map of docs; only the user-meta reads of a push are stubbed.
  */
 @RunWith(RobolectricTestRunner::class)
 // Plain Application so Robolectric does not boot the Hilt app, whose onCreate starts Firebase.
@@ -107,6 +110,22 @@ class TagSyncRoundTripTest {
         dao.recordPushResults(mapOf("a1" to article.timeUpdated), emptyList())
         backendWrites("garden", TagRow.APPLIED, TagRow.AUTO, 0.82, now - 2_000)
         backendWrites("ferns", TagRow.SUGGESTED, TagRow.GEMINI, 0.6, now - 1_000)
+    }
+
+    /** The time of the upgrade in the seeded-vocabulary cases. */
+    private val seededAt = now - 60_000
+
+    private fun vocabularyPath(name: String) = "users/u1/tagVocabulary/$name"
+
+    /**
+     * Room as the 11 to 12 upgrade leaves it: [names] approved and manual, stamped with
+     * [seededAt] and pending a push, and the [SyncCursor.VOCABULARY_SEED] cursor at that time.
+     */
+    private suspend fun seedVocabularyAsTheUpgradeDoes(vararg names: String = arrayOf("rust", "kotlin", "zig")) {
+        dao.upsertVocabulary(
+            names.map { TagVocabularyEntry(it, TagRow.APPROVED, TagRow.MANUAL, seededAt, seededAt, pendingPush = true) }
+        )
+        dao.setCursor(SyncCursor(SyncCursor.VOCABULARY_SEED, seededAt))
     }
 
     private suspend fun listItem(): ArticleItem {
@@ -223,6 +242,114 @@ class TagSyncRoundTripTest {
         assertNull(dao.getTagRow("a1", "garden"))
         assertNull(dao.getTagRow("a1", "ferns"))
         assertNull(dao.getCursor(FirestoreSyncManager.CURSOR_TAGS))
+    }
+
+    @Test
+    fun firstPushAfterTheUpgrade_createsEverySeededEntry_asApprovedManual_withNoDescription() = runTest {
+        seedVocabularyAsTheUpgradeDoes()
+
+        assertEquals(SyncRunStatus.SUCCESS, manager.pushLocalChanges().status)
+
+        for (name in listOf("rust", "kotlin", "zig")) {
+            assertEquals(
+                name,
+                mapOf(
+                    "name" to name, "state" to TagRow.APPROVED, "origin" to TagRow.MANUAL,
+                    "createdAt" to seededAt, "updatedAt" to seededAt,
+                ),
+                fake.docs[vocabularyPath(name)],
+            )
+            assertFalse(name, fake.docs.getValue(vocabularyPath(name)).containsKey("description"))
+            assertFalse(name, dao.getVocabularyEntry(name)!!.pendingPush)
+        }
+        assertEquals(0, dao.countPendingVocabularyAtOrBefore(seededAt))
+        assertNull(dao.getCursor(SyncCursor.VOCABULARY_SEED))
+    }
+
+    @Test
+    fun firstPushAfterTheUpgrade_keepsTheServersEntries_andThePhoneTakesThem() = runTest {
+        seedVocabularyAsTheUpgradeDoes()
+        val zig = mapOf(
+            "name" to "zig", "state" to TagRow.PENDING, "origin" to TagRow.GEMINI,
+            "description" to "Articles about the Zig language", "createdAt" to seededAt - 2_000, "updatedAt" to seededAt - 1_000,
+        )
+        val rust = mapOf(
+            "name" to "rust", "state" to TagRow.APPROVED, "origin" to TagRow.MANUAL,
+            "description" to "Articles about the Rust language", "createdAt" to seededAt - 9_000, "updatedAt" to seededAt - 9_000,
+        )
+        fake.docs[vocabularyPath("zig")] = zig
+        fake.docs[vocabularyPath("rust")] = rust
+
+        assertEquals(SyncRunStatus.SUCCESS, manager.pushLocalChanges().status)
+
+        // The server's entries are unchanged, field for field; only the absent one was created.
+        assertEquals(zig, fake.docs[vocabularyPath("zig")])
+        assertEquals(rust, fake.docs[vocabularyPath("rust")])
+        assertEquals(TagRow.APPROVED, fake.docs[vocabularyPath("kotlin")]?.get("state"))
+        assertEquals(
+            TagVocabularyEntry("zig", TagRow.PENDING, TagRow.GEMINI, seededAt - 2_000, seededAt - 1_000, pendingPush = false),
+            dao.getVocabularyEntry("zig"),
+        )
+        assertEquals(
+            TagVocabularyEntry("rust", TagRow.APPROVED, TagRow.MANUAL, seededAt - 9_000, seededAt - 9_000, pendingPush = false),
+            dao.getVocabularyEntry("rust"),
+        )
+        assertFalse(dao.getVocabularyEntry("kotlin")!!.pendingPush)
+        assertNull(dao.getCursor(SyncCursor.VOCABULARY_SEED))
+
+        manager.pullTagChanges()
+
+        assertEquals(TagRow.PENDING, dao.getVocabularyEntry("zig")!!.state)
+        assertEquals(zig, fake.docs[vocabularyPath("zig")])
+    }
+
+    @Test
+    fun anEntryChangedAfterTheUpgrade_stillMergesOverAPendingServerEntry() = runTest {
+        // Approving a pending tag after the upgrade gives it a later time than the seed, so it
+        // is a change of the reader, not a seeded copy: it still makes the server entry approved.
+        seedVocabularyAsTheUpgradeDoes("rust")
+        dao.upsertVocabulary(
+            listOf(TagVocabularyEntry("zig", TagRow.APPROVED, TagRow.MANUAL, seededAt + 5_000, seededAt + 5_000, pendingPush = true))
+        )
+        fake.docs[vocabularyPath("zig")] = mapOf(
+            "name" to "zig", "state" to TagRow.PENDING, "origin" to TagRow.GEMINI,
+            "description" to "Articles about the Zig language", "createdAt" to seededAt - 2_000, "updatedAt" to seededAt - 1_000,
+        )
+
+        assertEquals(SyncRunStatus.SUCCESS, manager.pushLocalChanges().status)
+
+        val doc = fake.docs.getValue(vocabularyPath("zig"))
+        assertEquals(TagRow.APPROVED, doc["state"])
+        assertEquals(seededAt + 5_000, doc["updatedAt"])
+        assertEquals("Articles about the Zig language", doc["description"])
+        assertFalse(dao.getVocabularyEntry("zig")!!.pendingPush)
+        assertFalse(dao.getVocabularyEntry("rust")!!.pendingPush)
+    }
+
+    @Test
+    fun failedSeededPush_leavesTheSeededEntriesPending_andStillSendsAChangedEntry() = runTest {
+        seedVocabularyAsTheUpgradeDoes()
+        dao.upsertVocabulary(
+            listOf(TagVocabularyEntry("moss", TagRow.APPROVED, TagRow.MANUAL, seededAt + 5_000, seededAt + 5_000, pendingPush = true))
+        )
+        fake.failingTransactions = true
+
+        assertEquals(SyncRunStatus.SUCCESS, manager.pushLocalChanges().status)
+
+        for (name in listOf("rust", "kotlin", "zig")) {
+            assertTrue(name, dao.getVocabularyEntry(name)!!.pendingPush)
+            assertNull(name, fake.docs[vocabularyPath(name)])
+        }
+        assertEquals(seededAt, dao.getCursor(SyncCursor.VOCABULARY_SEED))
+        assertEquals(TagRow.APPROVED, fake.docs[vocabularyPath("moss")]?.get("state"))
+        assertFalse(dao.getVocabularyEntry("moss")!!.pendingPush)
+
+        // The next run sends the seeded entries once the server answers again.
+        fake.failingTransactions = false
+        manager.pushLocalChanges()
+
+        assertEquals(0, dao.countPendingVocabularyAtOrBefore(seededAt))
+        assertNull(dao.getCursor(SyncCursor.VOCABULARY_SEED))
     }
 
     @Test
