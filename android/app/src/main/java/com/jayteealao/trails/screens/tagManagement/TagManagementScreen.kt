@@ -58,7 +58,10 @@ internal const val NEW_TAG_FIELD = "New tag"
 internal fun duplicateTagMessage(tag: String) = "“$tag” is already one of your tags."
 
 /** The line under Selected tags when the article has none. */
-internal const val NO_ARTICLE_TAGS = "No tags on this article yet. Suggestions appear here after the article is archived."
+internal const val NO_ARTICLE_TAGS = "No tags on this article yet. Add one above."
+
+/** The line under Available tags when every tag of the library is already on the article. */
+internal const val ALL_TAGS_ON_ARTICLE = "All your tags are on this article."
 
 /** The line under Available tags when the library has none. */
 internal const val NO_LIBRARY_TAGS = "You have no tags yet. Type one above, or approve a suggestion."
@@ -247,6 +250,8 @@ private fun TagManagementContent(
         SectionTitle("Available tags")
         if (state.tags.isEmpty()) {
             Hint(NO_LIBRARY_TAGS)
+        } else if (available.isEmpty()) {
+            Hint(ALL_TAGS_ON_ARTICLE)
         } else {
             TagFlow {
                 available.forEach { tag ->
