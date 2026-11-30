@@ -105,7 +105,7 @@ fun TagChip(
         else -> null
     }
     val description = if (kind is TagChipKind.Suggested) {
-        "Suggested tag: $name. Tap to approve or dismiss"
+        "Suggested tag: $name. Tap to approve or dismiss."
     } else {
         null
     }

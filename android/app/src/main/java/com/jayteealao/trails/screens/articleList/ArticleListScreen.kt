@@ -451,10 +451,10 @@ internal fun ArticleListScreenContent(
 }
 
 /** The offline line of the list. */
-internal const val OFFLINE = "Offline. Tags and suggestions will update when you're back online."
+internal const val OFFLINE = "Offline. Tags and suggestions will update when you’re back online."
 
 /** The offline line of the list after a tag change made offline. */
-internal const val SAVED_OFFLINE = "Saved on this phone. It will sync when you're back online."
+internal const val SAVED_OFFLINE = "Saved on this phone. It will sync when you’re back online."
 
 /** The quiet line at the end of the list when no suggestion is left to review. */
 internal const val NO_SUGGESTIONS_LEFT = "No suggestions left to review."

@@ -105,7 +105,7 @@ private fun ArchiveStatusRowPreviews(darkTheme: Boolean = false) {
             }
             ArchiveStatusRow(
                 row = ArchiveRow(
-                    words = "Offline. Tags and suggestions will update when you're back online.",
+                    words = "Offline. Tags and suggestions will update when you’re back online.",
                     isError = false,
                     canRetry = false,
                     offline = true,

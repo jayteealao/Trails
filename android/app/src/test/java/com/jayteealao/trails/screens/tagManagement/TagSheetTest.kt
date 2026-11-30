@@ -89,7 +89,7 @@ class TagSheetTest {
 
         assertTrue(top("Suggested") < top("Selected tags"))
         assertTrue(top("Selected tags") < top("Available tags"))
-        rule.onNodeWithContentDescription("Suggested tag: performance. Tap to approve or dismiss").assertExists()
+        rule.onNodeWithContentDescription("Suggested tag: performance. Tap to approve or dismiss.").assertExists()
         rule.onNodeWithText("Refresh suggestions").assertDoesNotExist()
     }
 
@@ -150,7 +150,7 @@ class TagSheetTest {
             TagChange("a", "performance", TagRow.SUGGESTED, TagRow.PENDING)
         show()
 
-        rule.onNodeWithContentDescription("Suggested tag: performance. Tap to approve or dismiss").performClick()
+        rule.onNodeWithContentDescription("Suggested tag: performance. Tap to approve or dismiss.").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("approving adds it to your tags", substring = true).assertExists()
         rule.onNodeWithText("Approve tag").performClick()

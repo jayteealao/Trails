@@ -302,7 +302,7 @@ class SuggestionActionsTest {
 
     private companion object {
         const val WAIT_MILLIS = 5_000L
-        const val SUGGESTED_ZIG = "Suggested tag: zig. Tap to approve or dismiss"
+        const val SUGGESTED_ZIG = "Suggested tag: zig. Tap to approve or dismiss."
         val ROW = ArticleItem(
             itemId = "a",
             title = "Shlemiel the Painter Is Back",

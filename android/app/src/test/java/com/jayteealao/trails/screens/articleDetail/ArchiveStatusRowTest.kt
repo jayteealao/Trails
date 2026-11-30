@@ -84,7 +84,7 @@ class ArchiveStatusRowTest {
     @Test
     fun offline_showsItsWords_andNoRetry() {
         val row = ArchiveRow(
-            words = "Offline. Tags and suggestions will update when you're back online.",
+            words = "Offline. Tags and suggestions will update when you’re back online.",
             isError = false,
             canRetry = true,
             offline = true,
@@ -93,7 +93,7 @@ class ArchiveStatusRowTest {
             TrailsTheme(darkTheme = false) { ArchiveStatusRow(row, onRetry = { retries++ }) }
         }
 
-        rule.onNodeWithText("Offline. Tags and suggestions will update when you're back online.").assertExists()
+        rule.onNodeWithText("Offline. Tags and suggestions will update when you’re back online.").assertExists()
         rule.onNodeWithText("Try again").assertDoesNotExist()
         rule.onNode(hasClickAction()).assertDoesNotExist()
     }

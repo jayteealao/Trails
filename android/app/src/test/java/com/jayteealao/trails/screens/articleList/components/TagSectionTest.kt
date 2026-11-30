@@ -162,7 +162,7 @@ class TagSectionTest {
 
     private companion object {
         const val ROW = "row"
-        const val SUGGESTED_ZIG = "Suggested tag: zig. Tap to approve or dismiss"
+        const val SUGGESTED_ZIG = "Suggested tag: zig. Tap to approve or dismiss."
         const val LONG_TAG = "performance-engineering-and-observability-x"
         val WORST_APPLIED = listOf("algorithms", "database", "zig", LONG_TAG, "rust", "sqlite", "compilers", "systems")
         val WORST_SUGGESTED = listOf("memory-safety", "benchmarks", "libc", "ethics")

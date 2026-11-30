@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.jayteealao.trails.R
 
 /** The words the menu shows when its change could not be written on the phone. */
-const val SuggestionErrorText = "Couldn't save that change on this phone. Try again."
+const val SuggestionErrorText = "Couldn’t save that change on this phone. Try again."
 
 /**
  * The small menu of one suggested tag: its name, then "Approve tag" and "Dismiss".
