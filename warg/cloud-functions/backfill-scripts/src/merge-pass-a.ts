@@ -31,7 +31,7 @@ import type {
   SharedDocView,
   UserArticleView,
 } from './merge.js';
-import { labelPath, userLabel, writeJsonReport } from './report.js';
+import { labelPath, userLabel, utcStamp, writeJsonReport } from './report.js';
 
 /** gRPC status of a write to a document that does not exist. */
 const NOT_FOUND = 5;
@@ -350,11 +350,6 @@ export interface MergeCliArgs {
 
 const USAGE =
   'usage: node dist/merge-pass-a.js [--apply] [--yes] [--report <path>] [--page-size <n>]';
-
-/** `merge-pass-a-20261022T171500Z.json` style stamp, in UTC. */
-function utcStamp(date: Date): string {
-  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-}
 
 /** Parse the merge CLI flags. Dry run unless `--apply`; unknown flags throw. */
 export function parseMergeArgs(argv: readonly string[], now = new Date()): MergeCliArgs {

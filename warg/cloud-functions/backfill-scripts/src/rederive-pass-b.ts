@@ -37,7 +37,7 @@ import type {
   SharedView,
   UserInput,
 } from './rederive.js';
-import { userLabel, writeJsonReport } from './report.js';
+import { userLabel, utcStamp, writeJsonReport } from './report.js';
 
 /** gRPC FAILED_PRECONDITION: a document changed after the scan read it. */
 const FAILED_PRECONDITION = 9;
@@ -480,11 +480,6 @@ export interface RederiveCliArgs {
 
 const USAGE =
   'usage: node dist/rederive-pass-b.js [--apply] [--yes] [--report <path>] [--page-size <n>]';
-
-/** `20261022T171500Z` style stamp, in UTC. */
-function utcStamp(date: Date): string {
-  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-}
 
 /** Parse the re-derive CLI flags. Dry run unless `--apply`; unknown flags throw. */
 export function parseRederiveArgs(argv: readonly string[], now = new Date()): RederiveCliArgs {
