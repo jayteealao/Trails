@@ -2,8 +2,9 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { TAGGING_COLLECTION, TAGGING_STATUS_DOC } from '@warg/shared/tag-contract';
 import { withinRetryWindow } from '../handler.js';
 import { TAGGING_RETRY_WINDOW_MS } from './config.js';
-import { logTaggingScheduled, type TaggingTrigger } from './log.js';
+import { logTagVocabularySeeded, logTaggingScheduled, type TaggingTrigger } from './log.js';
 import { runTagging, writeStatus, type TaggingDeps, type TaggingOutcome } from './run.js';
+import { ensureApprovedEntries, manualTagApplied } from './vocabulary-seed.js';
 
 /**
  * The two ways a tagging run starts, one per reader of a saved article:
@@ -162,4 +163,42 @@ export async function handleUserArticleLinked(
   const runs = [await tagSaver(db, userId, itemId, shared, 'save_existing', eventTimeMs, deps)];
   await settleRetries(db, runs, eventTimeMs, deps);
   return runs;
+}
+
+/**
+ * users/{userId}/articles/{itemId}/tags/{tagId} was written. When the write
+ * made it an applied manual tag, the reader's vocabulary gets an approved
+ * entry for that name unless it already has one, so the next tagging run
+ * scores it. Server writes, suggestions, tombstones and unchanged docs return
+ * before any read. This is not a tagging run, so the kill switch does not gate
+ * it; the description of a new entry stays behind the switch.
+ *
+ * A Firestore error is thrown inside the tagging retry window (the event is
+ * delivered again) and logged after it.
+ */
+export async function handleArticleTagWritten(
+  input: {
+    db: Firestore;
+    userId: string;
+    itemId: string;
+    before: Record<string, unknown> | undefined;
+    after: Record<string, unknown> | undefined;
+    eventTimeMs: number;
+  },
+  deps: { nowMs?: () => number } = {}
+): Promise<'created' | 'kept' | undefined> {
+  const { db, userId, itemId, before, after, eventTimeMs } = input;
+  const name = manualTagApplied(before, after);
+  if (name === undefined) return undefined;
+  const now = deps.nowMs ?? Date.now;
+  try {
+    const { created } = await ensureApprovedEntries(db, userId, [name], now());
+    const outcome = created.length > 0 ? 'created' : 'kept';
+    logTagVocabularySeeded({ uid: userId, name, source: 'article_tag', outcome });
+    return outcome;
+  } catch (error) {
+    if (withinRetryWindow(eventTimeMs, now(), TAGGING_RETRY_WINDOW_MS)) throw error;
+    console.error(`[tagging] ${itemId}: could not add a manual tag to the vocabulary`, error);
+    return undefined;
+  }
 }
