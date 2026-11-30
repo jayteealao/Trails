@@ -48,6 +48,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   try {
     body = JSON.parse(text) as TaggingStatsBody; // Checked field by field below.
   } catch {
+    console.error({ event: 'tagging_stats.failed', reason: 'bad_json', body: text.slice(0, 300) });
     return failure('Dashboard API returned no tagging counts');
   }
   const counts = body.counts;
@@ -58,6 +59,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     !isCount(counts.skipped) ||
     !Array.isArray(body.topFailureReasons)
   ) {
+    console.error({ event: 'tagging_stats.failed', reason: 'bad_shape', body: text.slice(0, 300) });
     return failure('Dashboard API returned no tagging counts');
   }
 
