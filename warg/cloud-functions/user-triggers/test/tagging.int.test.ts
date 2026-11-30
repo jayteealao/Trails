@@ -185,7 +185,8 @@ describe('tagging run on the emulator', () => {
     await seedSaver(U1, ITEM1, { rust: 'approved' });
     await seedSaver(U2, ITEM2, { databases: 'approved' });
     const jev = fakeJev();
-    const d = deps(jev, fakeText());
+    const text = fakeText();
+    const d = deps(jev, text);
 
     const linked = await handleUserArticleLinked(
       { db, userId: U2, itemId: ITEM2, before: {}, after: { canonicalId: SHARED }, eventTimeMs: Date.now() },
@@ -198,6 +199,8 @@ describe('tagging run on the emulator', () => {
     const after = await seedShared(true);
     const runs = await readiness(after, d);
     expect(runs.map((r) => r.uid).sort()).toEqual([U1, U2]);
+    // The two savers share one download of the text.
+    expect(text.loads).toHaveLength(1);
     expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
     expect(await status(U2, ITEM2)).toMatchObject({ status: 'tagged' });
   });

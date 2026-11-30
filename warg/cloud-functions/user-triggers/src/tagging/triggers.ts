@@ -135,6 +135,19 @@ async function settleRetries(db: Firestore, runs: SaverRun[], eventTimeMs: numbe
   }
 }
 
+/** `loadText` that keeps each text it loaded, by its path, for the life of the returned function. */
+function loadOnce(loadText: TaggingDeps['loadText']): TaggingDeps['loadText'] {
+  const texts = new Map<string, Promise<string>>();
+  return (gcsPath) => {
+    const kept = texts.get(gcsPath);
+    if (kept) return kept;
+    const loading = loadText(gcsPath);
+    texts.set(gcsPath, loading);
+    loading.catch(() => texts.delete(gcsPath));
+    return loading;
+  };
+}
+
 /**
  * articles/{articleId} was written. When its readability archive has just
  * succeeded, tags every reader whose article links to it.
@@ -153,11 +166,14 @@ export async function handleSharedArticleReadable(
   if (!isReadable(after) || isReadable(before)) return [];
 
   const savers = await db.collectionGroup('articles').where('canonicalId', '==', articleId).get();
+  // Every saver reads the same text: download it once for the event. A failed
+  // load is not kept, so the next saver tries again.
+  const shared = { ...deps, loadText: loadOnce(deps.loadText) };
   const runs: SaverRun[] = [];
   for (const doc of savers.docs) {
     const userDoc = doc.ref.parent.parent;
     if (!userDoc || userDoc.parent.id !== 'users') continue;
-    runs.push(await tagSaver(db, userDoc.id, doc.id, after, 'archive_complete', eventTimeMs, deps));
+    runs.push(await tagSaver(db, userDoc.id, doc.id, after, 'archive_complete', eventTimeMs, shared));
   }
   await settleRetries(db, runs, eventTimeMs, deps);
   return runs;
