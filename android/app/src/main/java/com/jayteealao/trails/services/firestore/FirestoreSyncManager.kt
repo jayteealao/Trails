@@ -469,24 +469,89 @@ class FirestoreSyncManager @Inject constructor(
      * Send the vocabulary entries changed on this phone (an approved or a new tag), then clear
      * the mark of each entry that did not change meanwhile. A failure is logged and the next
      * run sends them again; it never changes the push result.
+     *
+     * The entries seeded by the upgrade (pending, with a change time at or before the
+     * [SyncCursor.VOCABULARY_SEED] time) go apart: each is created on the server only where no
+     * entry of that name exists, so a pending or described server entry keeps its state, and
+     * the phone takes the server's entry in place of its seeded copy. Once no seeded entry is
+     * left to send, the seed cursor is removed. Each half fails on its own.
      */
     private suspend fun pushPendingVocabulary() {
-        try {
-            val pending = articleDao.getPendingVocabulary(VOCABULARY_PUSH_LIMIT)
-            if (pending.isEmpty()) return
-            val result = withTimeoutOrNull(PUSH_TIMEOUT_MS) { firestoreBackupService.pushVocabulary(pending) }
-            val error = if (result == null) SyncTimeoutException(PUSH_TIMEOUT_MS) else result.exceptionOrNull()
-            if (error != null) {
-                if (error is CancellationException) currentCoroutineContext().ensureActive()
-                Timber.w(error, "Tag vocabulary push failed; the next run retries ${pending.size} entries")
-                return
-            }
-            for (entry in pending) articleDao.clearVocabularyPendingIfUnchanged(entry.name, entry.updatedAt)
-            Timber.d("Pushed ${pending.size} tag vocabulary entries")
+        val pending = try {
+            articleDao.getPendingVocabulary(VOCABULARY_PUSH_LIMIT)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.w(e, "Tag vocabulary push failed; the next run retries")
+            return
+        }
+        if (pending.isEmpty()) return
+        val seededAt = try {
+            articleDao.getCursor(SyncCursor.VOCABULARY_SEED)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Tag vocabulary push failed; the next run retries")
+            return
+        }
+        val (seeded, changed) = pending.partition { seededAt != null && it.updatedAt <= seededAt }
+        if (changed.isNotEmpty()) pushChangedVocabulary(changed)
+        if (seededAt != null && seeded.isNotEmpty()) pushSeededVocabulary(seeded, seededAt)
+    }
+
+    /** The merge write of entries the reader changed on this phone; see [pushPendingVocabulary]. */
+    private suspend fun pushChangedVocabulary(changed: List<TagVocabularyEntry>) {
+        try {
+            val result = withTimeoutOrNull(PUSH_TIMEOUT_MS) { firestoreBackupService.pushVocabulary(changed) }
+            val error = if (result == null) SyncTimeoutException(PUSH_TIMEOUT_MS) else result.exceptionOrNull()
+            if (error != null) {
+                if (error is CancellationException) currentCoroutineContext().ensureActive()
+                Timber.w(error, "Tag vocabulary push failed; the next run retries ${changed.size} entries")
+                return
+            }
+            for (entry in changed) articleDao.clearVocabularyPendingIfUnchanged(entry.name, entry.updatedAt)
+            Timber.d("Pushed ${changed.size} tag vocabulary entries")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Tag vocabulary push failed; the next run retries")
+        }
+    }
+
+    /**
+     * The create-if-absent write of the entries the upgrade seeded; see [pushPendingVocabulary].
+     * A created or unwritable entry is no longer pending; for an entry the server already held,
+     * the phone takes the server's entry.
+     */
+    private suspend fun pushSeededVocabulary(seeded: List<TagVocabularyEntry>, seededAt: Long) {
+        try {
+            val result = withTimeoutOrNull(PUSH_TIMEOUT_MS) { firestoreBackupService.createVocabularyIfAbsent(seeded) }
+            val error = if (result == null) SyncTimeoutException(PUSH_TIMEOUT_MS) else result.exceptionOrNull()
+            if (error != null) {
+                if (error is CancellationException) currentCoroutineContext().ensureActive()
+                Timber.w(error, "Seeded tag vocabulary push failed; the next run retries ${seeded.size} entries")
+                return
+            }
+            val outcome = result!!.getOrThrow()
+            val byName = seeded.associateBy { it.name }
+            for (name in outcome.created + outcome.skipped) {
+                val entry = byName[name] ?: continue
+                articleDao.clearVocabularyPendingIfUnchanged(entry.name, entry.updatedAt)
+            }
+            for ((name, remote) in outcome.existing) {
+                val entry = byName[name] ?: continue
+                articleDao.takeRemoteVocabularyIfUnchanged(entry.name, entry.updatedAt, remote)
+            }
+            val left = articleDao.countPendingVocabularyAtOrBefore(seededAt)
+            if (left == 0) articleDao.deleteCursor(SyncCursor.VOCABULARY_SEED)
+            Timber.d(
+                "vocabulary_seed_push created=%d kept_remote=%d left=%d",
+                outcome.created.size, outcome.existing.size, left,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Seeded tag vocabulary push failed; the next run retries")
         }
     }
 
