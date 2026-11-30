@@ -17,7 +17,8 @@
     "gate": "node dist/coverage-gate.js",
     "cleanup": "node dist/debug-logs-cleanup.js",
     "merge": "node dist/merge-pass-a.js",
-    "rederive": "node dist/rederive-pass-b.js"
+    "rederive": "node dist/rederive-pass-b.js",
+    "seed-vocabulary": "node dist/vocabulary-seed.js"
   },
   "dependencies": {
     "firebase-admin": "14.5.0"
