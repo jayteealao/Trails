@@ -12,6 +12,7 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QueryDocumentSnapshot
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Transaction
 import com.google.firebase.firestore.WriteBatch
 import io.mockk.every
 import io.mockk.mockk
@@ -29,6 +30,12 @@ import io.mockk.mockk
  * like `get()` for a path in [failingReads]. A field map is stored as
  * it is; any other written object is stored under the key `"object"`.
  *
+ * `runTransaction(function)` runs the function once over a transaction whose `get(ref)` reads
+ * the doc stored at the ref's path (`id`, `exists()`, `data`) and whose `set(ref, data)` (no
+ * options) records a replace; after the function returns, the recorded sets replace the docs
+ * (never a merge) and are appended to [commits] as one entry, and its result is returned. With
+ * [failingTransactions] it fails with no write. Contention retries are not modelled.
+ *
  * References are cached per path, so a test can verify calls on
  * [document]`(path)` / [collection]`(path)`.
  */
@@ -45,6 +52,9 @@ class MapBackedFirestore(uid: String = "u1") {
     /** Collection paths whose `get()` fails. */
     val failingReads = mutableSetOf<String>()
 
+    /** Whether `runTransaction` fails, with no write. */
+    var failingTransactions = false
+
     private val collections = mutableMapOf<String, CollectionReference>()
     private val documents = mutableMapOf<String, DocumentReference>()
 
@@ -54,6 +64,9 @@ class MapBackedFirestore(uid: String = "u1") {
         every { auth.currentUser } returns user
         every { firestore.collection(any()) } answers { collection(firstArg()) }
         every { firestore.batch() } answers { newBatch() }
+        every { firestore.runTransaction(any<Transaction.Function<Any?>>()) } answers {
+            runTransaction(firstArg())
+        }
     }
 
     fun collection(path: String): CollectionReference = collections.getOrPut(path) {
@@ -102,6 +115,33 @@ class MapBackedFirestore(uid: String = "u1") {
         every { result.documents } returns snapshots
         every { result.isEmpty } returns snapshots.isEmpty()
         every { result.size() } returns snapshots.size
+        return Tasks.forResult(result)
+    }
+
+    private fun runTransaction(function: Transaction.Function<Any?>): Task<Any?> {
+        if (failingTransactions) return Tasks.forException(IllegalStateException("transaction failed"))
+        val pending = mutableListOf<Pair<String, Map<String, Any?>>>()
+        val tx = mockk<Transaction>()
+        every { tx.get(any()) } answers {
+            val ref = firstArg<DocumentReference>()
+            val stored = docs[ref.path]
+            val snap = mockk<DocumentSnapshot>()
+            every { snap.id } returns ref.id
+            every { snap.exists() } returns (stored != null)
+            @Suppress("UNCHECKED_CAST") // sdlc-debt: ceiling — Firestore types getData() as Map<String, Any>?; the fake stores nullable values as written. Upgrade path: a typed fake store if a non-map value ever needs reading back.
+            every { snap.data } returns stored as Map<String, Any>?
+            snap
+        }
+        every { tx.set(any<DocumentReference>(), any<Any>()) } answers {
+            val ref = firstArg<DocumentReference>()
+            val data = secondArg<Any>()
+            @Suppress("UNCHECKED_CAST") // sdlc-debt: ceiling — the fake trusts that written field maps are Map<String, Any?>; anything else is wrapped. Upgrade path: a typed fake store if a non-map value ever needs reading back.
+            pending += ref.path to ((data as? Map<String, Any?>) ?: mapOf("object" to data))
+            tx
+        }
+        val result = function.apply(tx)
+        pending.forEach { (path, fields) -> docs[path] = fields }
+        if (pending.isNotEmpty()) commits += pending.map { it.first }
         return Tasks.forResult(result)
     }
 
