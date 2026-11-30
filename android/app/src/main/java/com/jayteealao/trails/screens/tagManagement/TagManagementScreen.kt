@@ -28,7 +28,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -46,6 +50,9 @@ import com.jayteealao.trails.screens.components.showTagChange
 import io.yumemi.tartlet.ViewStore
 import io.yumemi.tartlet.rememberViewStore
 import kotlinx.coroutines.launch
+
+/** The name of the new-tag field, shown as its placeholder and kept as its spoken name. */
+internal const val NEW_TAG_FIELD = "New tag"
 
 /** The line under the field when the typed tag is already on the article. */
 internal fun duplicateTagMessage(tag: String) = "“$tag” is already one of your tags."
@@ -170,10 +177,24 @@ private fun TagManagementContent(
                     newTagText = it
                     if (duplicate != null) viewStore.action { clearDuplicate() }
                 },
-                placeholder = { Text(text = "New tag") },
+                placeholder = { Text(text = NEW_TAG_FIELD) },
                 isError = duplicate != null,
-                supportingText = duplicate?.let { { Text(text = duplicateTagMessage(it)) } },
-                modifier = Modifier.weight(1f),
+                // The error line is announced as soon as it shows, because focus stays on Add.
+                supportingText = duplicate?.let {
+                    {
+                        Text(
+                            text = duplicateTagMessage(it),
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                },
+                // The placeholder goes away while typing, so the field keeps its own name.
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics {
+                        contentDescription = NEW_TAG_FIELD
+                        if (duplicate != null) error(duplicateTagMessage(duplicate))
+                    },
                 singleLine = true
             )
             // A filled button, drawn 40 dp high with a 48 dp touch target; it adds nothing blank.
