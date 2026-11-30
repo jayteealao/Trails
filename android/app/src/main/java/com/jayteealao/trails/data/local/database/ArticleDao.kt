@@ -188,6 +188,20 @@ interface ArticleDao {
     @Query("UPDATE article SET excerpt = :excerpt, timeUpdated = MAX(:now, timeUpdated + 1) WHERE itemId = :itemId")
     suspend fun updateExcerpt(itemId: String, excerpt: String, now: Long)
 
+    /**
+     * Stores a generated summary as the excerpt only while the article has none, checking and
+     * writing in one statement so an excerpt that arrived meanwhile is never replaced. Raises the
+     * article version as [updateExcerpt] does, so the next push sends it. Returns the rows changed.
+     */
+    @Query(
+        """
+        UPDATE article
+        SET excerpt = :excerpt, timeUpdated = MAX(:now, timeUpdated + 1)
+        WHERE itemId = :itemId AND (excerpt IS NULL OR TRIM(excerpt) = '')
+        """
+    )
+    suspend fun updateExcerptIfBlank(itemId: String, excerpt: String, now: Long): Int
+
     @Query("UPDATE article SET text = :text, text_source = :source, resolved = 2 WHERE itemId = :itemId")
     suspend fun updateTextWithSource(itemId: String, text: String?, source: String)
 
