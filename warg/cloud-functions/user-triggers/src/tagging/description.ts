@@ -6,6 +6,7 @@ import { GeminiRejectedError, GeminiUnavailableError, type GeminiReply, type Gem
 import { buildDescriptionRequest, parseDescription } from './gemini-prompts.js';
 import { logGeminiCall, logTagDescriptionBuilt, type DescriptionBuildOutcome } from './log.js';
 import { truncateText } from './questions.js';
+import { addGeminiUsage, emptyUsage, type ModelUsage } from './run.js';
 import { TaggingRetryError } from './triggers.js';
 
 /**
@@ -94,6 +95,10 @@ export interface DescriptionOutcome {
   outcome: DescriptionBuildOutcome;
   /** A failure that a later attempt may get past (Gemini busy, down or slow). */
   retryable: boolean;
+  /** In a dry run, the description that was built and not stored. */
+  description?: string;
+  /** The tokens of the Gemini call, when one was answered. */
+  usage?: ModelUsage;
 }
 
 function hasDescription(data: Record<string, unknown> | undefined): boolean {
@@ -107,20 +112,22 @@ function hasDescription(data: Record<string, unknown> | undefined): boolean {
  * only while the entry exists and has none, in a transaction, so it is built
  * once and never rebuilt; an entry that is gone or already has one is
  * `already_described`. With no source article nothing is sent and nothing
- * is written. A Gemini or key failure is an outcome, never a throw; any other
+ * is written. A dry run (`dryRun`) builds the description the same way and
+ * returns it with no write. A Gemini or key failure is an outcome, never a throw; any other
  * error (a Firestore error) is thrown.
  */
 export async function buildTagDescription(
-  input: { db: Firestore; uid: string; name: string },
+  input: { db: Firestore; uid: string; name: string; dryRun?: boolean },
   deps: DescriptionDeps
 ): Promise<DescriptionOutcome> {
   const { db, uid, name } = input;
   const now = deps.nowMs ?? Date.now;
   const entryRef = db.collection('users').doc(uid).collection(TAG_VOCABULARY_COLLECTION).doc(name);
   let sourceArticleCount = 0;
+  let usage: ModelUsage | undefined = undefined;
   const done = (outcome: DescriptionBuildOutcome, chars = 0, retryable = false): DescriptionOutcome => {
     logTagDescriptionBuilt({ uid, name, sourceArticleCount, chars, outcome });
-    return { outcome, retryable };
+    return usage === undefined ? { outcome, retryable } : { outcome, retryable, usage };
   };
 
   let config: TaggingConfig;
@@ -138,9 +145,10 @@ export async function buildTagDescription(
   if (sources.length === 0) return done('no_sources');
 
   const callLog = { purpose: 'describe' as const, model: config.geminiModel };
+  const request = buildDescriptionRequest(name, sources);
   let reply: GeminiReply;
   try {
-    reply = await deps.askGemini(buildDescriptionRequest(name, sources), config);
+    reply = await deps.askGemini(request, config);
   } catch (error) {
     if (error instanceof GeminiUnavailableError || error instanceof GeminiRejectedError) {
       logGeminiCall({ ...callLog, status: error.status, retries: error.retries, latencyMs: error.latencyMs });
@@ -150,10 +158,13 @@ export async function buildTagDescription(
     throw error;
   }
   logGeminiCall({ ...callLog, status: reply.status, retries: reply.retries, latencyMs: reply.latencyMs });
+  usage = emptyUsage();
+  addGeminiUsage(usage, request, reply);
 
   const parsed = parseDescription(reply);
   if ('invalid' in parsed) return done('rejected');
   const { description } = parsed;
+  if (input.dryRun) return { ...done('built', description.length), description };
 
   const stored = await db.runTransaction(async (tx) => {
     const entry = await tx.get(entryRef);
