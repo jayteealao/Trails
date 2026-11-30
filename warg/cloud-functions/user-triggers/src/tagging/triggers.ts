@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { TAGGING_COLLECTION, TAGGING_STATUS_DOC } from '@warg/shared/tag-contract';
 import { withinRetryWindow } from '../handler.js';
 import { TAGGING_RETRY_WINDOW_MS } from './config.js';
-import { logTagVocabularySeeded, logTaggingScheduled, type TaggingTrigger } from './log.js';
+import { logTagVocabularySeeded, logTaggingRetryExhausted, logTaggingScheduled, type TaggingTrigger } from './log.js';
 import { emptyUsage, runTagging, writeStatus, type TaggingDeps, type TaggingOutcome } from './run.js';
 import { ensureApprovedEntries, manualTagApplied } from './vocabulary-seed.js';
 
@@ -104,6 +104,7 @@ async function settleRetries(db: Firestore, runs: SaverRun[], eventTimeMs: numbe
   for (const run of retryable) {
     try {
       await writeStatus(db, run.uid, run.itemId, 'failed', 'retry_exhausted', now());
+      logTaggingRetryExhausted({ itemId: run.itemId, uid: run.uid });
     } catch (error) {
       // A throw here would re-deliver the event outside the window; the failure is logged instead.
       console.error(`[tagging] ${run.itemId}: could not record retry_exhausted`, error);

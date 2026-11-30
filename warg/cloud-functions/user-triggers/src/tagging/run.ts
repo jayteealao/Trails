@@ -424,6 +424,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
       geminiCalled,
       ...(proposal === undefined ? {} : { proposalOutcome: proposal.outcome }),
       durationMs: now() - started,
+      retryable: core.retryable,
     });
     return { ...core, scores, ...(proposal === undefined ? {} : { proposal }), writes, usage };
   };

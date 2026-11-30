@@ -118,6 +118,17 @@ export function logTagDescriptionBuilt(fields: {
   });
 }
 
+/**
+ * A failed run is an ERROR only when it needs someone to act (a rejection, a
+ * bad config, the retry window spent). A passing failure that the platform
+ * delivers again is a WARNING, so an alert on ERROR does not fire on every
+ * short model outage.
+ */
+function runSeverity(outcome: 'tagged' | 'failed' | 'skipped', retryable: boolean | undefined): 'INFO' | 'WARNING' | 'ERROR' {
+  if (outcome !== 'failed') return 'INFO';
+  return retryable ? 'WARNING' : 'ERROR';
+}
+
 /** The end of one run. */
 export function logTaggingRun(fields: {
   itemId: string;
@@ -136,8 +147,10 @@ export function logTaggingRun(fields: {
   geminiCalled: boolean;
   proposalOutcome?: ProposalOutcome;
   durationMs: number;
+  /** Whether a later delivery of the event may pass a failed run. */
+  retryable?: boolean;
 }): void {
-  emit(fields.outcome === 'failed' ? 'ERROR' : 'INFO', {
+  emit(runSeverity(fields.outcome, fields.retryable), {
     event: 'tagging_run',
     item_id: fields.itemId,
     uid_hash: uidHash(fields.uid),
@@ -154,6 +167,15 @@ export function logTaggingRun(fields: {
     gemini_called: fields.geminiCalled,
     proposal_outcome: fields.proposalOutcome ?? null,
     duration_ms: fields.durationMs,
+  });
+}
+
+/** A run that kept failing for a passing reason until the retry window ended: someone has to look. */
+export function logTaggingRetryExhausted(fields: { itemId: string; uid: string }): void {
+  emit('ERROR', {
+    event: 'tagging_retry_exhausted',
+    item_id: fields.itemId,
+    uid_hash: uidHash(fields.uid),
   });
 }
 
