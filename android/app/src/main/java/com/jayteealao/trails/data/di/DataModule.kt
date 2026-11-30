@@ -24,6 +24,8 @@ import com.jayteealao.trails.data.archive.ArchiveDownloads
 import com.jayteealao.trails.data.archive.ArchiveRetryClient
 import com.jayteealao.trails.data.archive.ArchiveService
 import com.jayteealao.trails.data.archive.FirebaseArchiveRetryClient
+import com.jayteealao.trails.sync.workers.ArticleSummaryScheduler
+import com.jayteealao.trails.sync.workers.WorkManagerArticleSummaryScheduler
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -56,4 +58,10 @@ interface DataModule {
     fun bindsLibraryStatus(
         libraryStatus: DefaultLibraryStatus
     ): LibraryStatus
+
+    @Singleton
+    @Binds
+    fun bindsArticleSummaryScheduler(
+        scheduler: WorkManagerArticleSummaryScheduler
+    ): ArticleSummaryScheduler
 }
