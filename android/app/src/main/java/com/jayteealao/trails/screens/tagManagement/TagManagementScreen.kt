@@ -14,9 +14,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
@@ -29,20 +26,35 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.jayteealao.trails.data.models.ArticleItem
 import com.jayteealao.trails.screens.articleDetail.ReaderNoticeIcons
+import com.jayteealao.trails.screens.articleList.components.SuggestionMenu
+import com.jayteealao.trails.screens.articleList.components.TagChip
+import com.jayteealao.trails.screens.articleList.components.TagChipKind
 import com.jayteealao.trails.screens.components.Notice
 import com.jayteealao.trails.screens.components.NoticeAction
 import com.jayteealao.trails.screens.components.NoticeActionStyle
 import com.jayteealao.trails.screens.components.TRY_AGAIN
 import com.jayteealao.trails.screens.components.showError
+import com.jayteealao.trails.screens.components.showTagChange
 import io.yumemi.tartlet.ViewStore
 import io.yumemi.tartlet.rememberViewStore
+import kotlinx.coroutines.launch
+
+/** The line under the field when the typed tag is already on the article. */
+internal fun duplicateTagMessage(tag: String) = "“$tag” is already one of your tags."
+
+/** The line under Selected tags when the article has none. */
+internal const val NO_ARTICLE_TAGS = "No tags on this article yet. Suggestions appear here after the article is archived."
+
+/** The line under Available tags when the library has none. */
+internal const val NO_LIBRARY_TAGS = "You have no tags yet. Type one above, or approve a suggestion."
 
 /**
  * Tag Management Screen - Content only (no ModalBottomSheet wrapper)
@@ -63,12 +75,17 @@ fun TagManagementScreen(
 
     val article = viewStore.state.article
 
-    // Collect error events and display via snackbar
+    // Errors and tag changes show in the sheet's own snackbar
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     viewStore.handle<TagManagementEvent.ShowError> { event ->
         scope.launch {
             snackbarHostState.showError(event.message, event.retry)
+        }
+    }
+    viewStore.handle<TagManagementEvent.TagChanged> { event ->
+        scope.launch {
+            snackbarHostState.showTagChange(event.message, event.undo)
         }
     }
 
@@ -105,8 +122,13 @@ fun TagManagementScreen(
     }
 }
 
-/** The tags of [article]: add a new one, take a suggestion, switch one on or off. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/**
+ * The tags of [article], in one scrolling column: the field and Add, then the backend's
+ * suggestions (only when there are some), then the tags on the article, then the other tags of
+ * the library. A suggested chip opens its approve or dismiss menu; a selected chip takes its tag
+ * off; an available chip puts its tag on. Long names end in an ellipsis and many tags wrap.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TagManagementContent(
     article: ArticleItem,
@@ -114,6 +136,10 @@ private fun TagManagementContent(
 ) {
     val state = viewStore.state
     val appliedNames = state.applied.map { it.name }
+    val available = state.tags
+        .filter { it !in appliedNames && it !in state.suggested }
+        .distinct()
+        .sortedBy { it.lowercase() }
     var newTagText by remember { mutableStateOf("") }
 
     Column(
@@ -121,24 +147,32 @@ private fun TagManagementContent(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = "Manage tags",
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { heading() },
         )
 
-        // Input field at the top
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
         ) {
+            val duplicate = state.duplicate
             OutlinedTextField(
                 value = newTagText,
-                onValueChange = { newTagText = it },
-                label = { Text(text = "New tag") },
+                onValueChange = {
+                    newTagText = it
+                    if (duplicate != null) viewStore.action { clearDuplicate() }
+                },
+                placeholder = { Text(text = "New tag") },
+                isError = duplicate != null,
+                supportingText = duplicate?.let { { Text(text = duplicateTagMessage(it)) } },
                 modifier = Modifier.weight(1f),
                 singleLine = true
             )
@@ -149,78 +183,117 @@ private fun TagManagementContent(
                 },
                 enabled = newTagText.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(),
+                modifier = Modifier.padding(top = 8.dp),
             ) {
                 Text(text = "Add")
             }
         }
 
-        // Selected tags section
-        val selectedTags = appliedNames
-        if (selectedTags.isNotEmpty()) {
-            Text(
-                text = "Selected tags",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                selectedTags.forEach { tag ->
-                    FilterChip(
-                        selected = true,
-                        onClick = {
-                            viewStore.action { updateTag(article.itemId, tag, false) }
-                        },
-                        label = {
-                            Text(
-                                text = tag,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+        if (state.suggested.isNotEmpty()) {
+            SectionTitle("Suggested")
+            TagFlow {
+                state.suggested.forEach { tag ->
+                    SheetSuggestion(
+                        tag = tag,
+                        pending = tag in state.pending,
+                        failed = state.failedSuggestion == tag,
+                        onApprove = { viewStore.action { approveSuggestion(article.itemId, tag) } },
+                        onDismiss = { viewStore.action { dismissSuggestion(article.itemId, tag) } },
+                        onClearError = { viewStore.action { clearSuggestionError() } },
                     )
                 }
             }
         }
 
-        // Available tags section (scrollable)
-        Text(
-            text = "Available tags",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val availableUnselectedTags = state.tags
-                .filter { it !in appliedNames && it !in state.suggested }
-                .distinct()
-                .sorted()
-            availableUnselectedTags.forEach { tag ->
-                FilterChip(
-                    selected = false,
-                    onClick = {
-                        viewStore.action { updateTag(article.itemId, tag, true) }
-                    },
-                    label = {
-                        Text(
-                            text = tag,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+        SectionTitle("Selected tags")
+        if (state.applied.isEmpty()) {
+            Hint(NO_ARTICLE_TAGS)
+        } else {
+            TagFlow {
+                state.applied.forEach { tag ->
+                    TagChip(
+                        name = tag.name,
+                        kind = TagChipKind.Selected(auto = tag.auto),
+                        onClick = { viewStore.action { updateTag(article.itemId, tag.name, false) } },
                     )
-                )
+                }
             }
         }
+
+        SectionTitle("Available tags")
+        if (state.tags.isEmpty()) {
+            Hint(NO_LIBRARY_TAGS)
+        } else {
+            TagFlow {
+                available.forEach { tag ->
+                    TagChip(
+                        name = tag,
+                        kind = TagChipKind.Available,
+                        onClick = { viewStore.action { updateTag(article.itemId, tag, true) } },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A suggested chip of the sheet with its own menu; closing the menu clears a failed change. */
+@Composable
+private fun SheetSuggestion(
+    tag: String,
+    pending: Boolean,
+    failed: Boolean,
+    onApprove: () -> Unit,
+    onDismiss: () -> Unit,
+    onClearError: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    SuggestionMenu(
+        tag = tag,
+        pending = pending,
+        expanded = expanded,
+        error = failed,
+        onApprove = onApprove,
+        onDismiss = onDismiss,
+        onDismissRequest = {
+            expanded = false
+            if (failed) onClearError()
+        },
+    ) {
+        TagChip(name = tag, kind = TagChipKind.Suggested, onClick = { expanded = true })
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .padding(top = 8.dp)
+            .semantics { heading() },
+    )
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Chips that wrap; each keeps its 48 dp touch target, so rows need no gap of their own. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagFlow(content: @Composable () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        content()
     }
 }
