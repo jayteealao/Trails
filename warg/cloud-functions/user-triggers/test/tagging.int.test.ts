@@ -419,6 +419,21 @@ describe('tagging run on the emulator', () => {
     expect(await status(U2, ITEM2)).toMatchObject({ status: 'skipped', reason: 'inactive_reader' });
   });
 
+  it('a reader missing from TAGGING_READERS is not tagged: no text read, no model call, skipped with reader_not_listed', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    await seedSaver(U2, ITEM2, { rust: 'approved' });
+    const jev = fakeJev();
+    const text = fakeText();
+    const runs = await readiness(after, deps(jev, text, { config: () => testConfig({ readers: [U1] }) }));
+    const byUser = Object.fromEntries(runs.map((run) => [run.uid, run.result]));
+    expect(byUser[U1]).toMatchObject({ outcome: 'tagged' });
+    expect(byUser[U2]).toMatchObject({ outcome: 'skipped', reason: 'reader_not_listed', writes: [] });
+    expect(jev.requests).toHaveLength(1);
+    expect(text.loads).toHaveLength(1);
+    expect(await status(U2, ITEM2)).toMatchObject({ status: 'skipped', reason: 'reader_not_listed' });
+  });
+
   it('a re-delivered readiness event skips a saver it already tagged', async () => {
     const after = await seedShared();
     await seedSaver(U1, ITEM1, { rust: 'approved' });

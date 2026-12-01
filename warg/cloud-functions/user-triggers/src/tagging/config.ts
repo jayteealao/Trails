@@ -24,6 +24,7 @@ export const TAGGING_DEFAULTS = {
   anyFitThreshold: '0.5',
   pageThreshold: '0.3',
   activeDays: 30,
+  readers: '',
   maxTagsPerRun: 400,
   descriptionDailyLimit: 50,
 } as const;
@@ -87,6 +88,11 @@ export const TAGGING_ACTIVE_DAYS = defineInt('TAGGING_ACTIVE_DAYS', {
   description:
     'A reader whose account has not been used (signed in or refreshed its session) for this many days is not tagged, so unused accounts spend nothing.',
 });
+export const TAGGING_READERS = defineString('TAGGING_READERS', {
+  default: TAGGING_DEFAULTS.readers,
+  description:
+    'Comma-separated uids of the only readers who are tagged and get tag descriptions built. Empty tags every active reader.',
+});
 export const MAX_TAGS_PER_RUN = defineInt('MAX_TAGS_PER_RUN', {
   default: TAGGING_DEFAULTS.maxTagsPerRun,
   description: 'The most vocabulary entries scored in one run, so one transaction holds every write.',
@@ -125,6 +131,8 @@ export interface TaggingConfig {
   pageThreshold: number;
   /** A reader not seen for this many days is not tagged. */
   activeDays: number;
+  /** The only readers tagged; empty means every reader. */
+  readers: readonly string[];
   /** At most this many vocabulary entries are scored in one run. */
   maxTagsPerRun: number;
   /** At most this many descriptions are built by the trigger for one reader in a UTC day. */
@@ -145,6 +153,14 @@ function parseThreshold(name: string, raw: string): number {
     throw new TaggingConfigError(`${name} must be a number in (0, 1], found ${JSON.stringify(raw)}`);
   }
   return value;
+}
+
+/** The uids of a comma-separated list, blanks dropped. */
+function parseUidList(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((uid) => uid.trim())
+    .filter((uid) => uid !== '');
 }
 
 function positiveInt(name: string, value: number): number {
@@ -208,6 +224,7 @@ export function readTaggingConfig(): TaggingConfig {
     anyFitThreshold,
     pageThreshold,
     activeDays,
+    readers: parseUidList(TAGGING_READERS.value() || TAGGING_DEFAULTS.readers),
     maxTagsPerRun,
     descriptionDailyLimit,
   };

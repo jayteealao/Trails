@@ -47,6 +47,7 @@ export function testConfig(overrides: Partial<TaggingConfig> = {}): TaggingConfi
     anyFitThreshold: 0.5,
     pageThreshold: 0.3,
     activeDays: 30,
+    readers: [],
     maxTagsPerRun: TAGGING_DEFAULTS.maxTagsPerRun,
     descriptionDailyLimit: TAGGING_DEFAULTS.descriptionDailyLimit,
     ...overrides,

@@ -3,6 +3,7 @@ import { TAGS_COLLECTION, TAG_VOCABULARY_COLLECTION, readTagState } from '@warg/
 import { withinRetryWindow } from '../handler.js';
 import { TAGGING_RETRY_WINDOW_MS, TaggingConfigError, readTaggingConfig, type TaggingConfig } from './config.js';
 import { GeminiRejectedError, GeminiUnavailableError, type GeminiReply, type GeminiRequest } from './gemini-client.js';
+import { isListedReader } from './decide.js';
 import { buildDescriptionRequest, parseDescription } from './gemini-prompts.js';
 import { logGeminiCall, logTagDescriptionBuilt, redactDetail, type DescriptionBuildOutcome } from './log.js';
 import { truncateText } from './questions.js';
@@ -252,7 +253,7 @@ export async function handleVocabularyWritten(
     console.error(`[tagging] tag description: ${error.message}`);
     return undefined;
   }
-  if (!config.enabled) return undefined;
+  if (!config.enabled || !isListedReader(userId, config.readers)) return undefined;
 
   const result = await buildTagDescription({ db, uid: userId, name, budgeted: true }, { ...deps, config: () => config });
   const now = deps.nowMs ?? Date.now;

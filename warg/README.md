@@ -706,6 +706,7 @@ Settings (`cloud-functions/user-triggers/.env`; each has a default, see
 | `ANY_FIT_THRESHOLD` | `0.5` | Below this answer to "does any tag fit?", a new tag is proposed. |
 | `PAGE_THRESHOLD` | `0.3` | The tag request also asks whether the text is a web page at all. Below this answer (an error page, a CAPTCHA, a login or cookie wall) the run writes no tag, proposes none, and the status says `skipped` / `not_a_page`. |
 | `TAGGING_ACTIVE_DAYS` | `30` | A reader whose account has not been used for this many days (no sign-in and no session refresh in Firebase Auth) is not tagged: no text is read, no model is asked, and the status says `skipped` / `inactive_reader`. |
+| `TAGGING_READERS` | empty | Comma-separated uids of the only readers who are tagged and get tag descriptions built. Any other reader's run is `skipped` / `reader_not_listed` before anything is read. Empty tags every active reader. |
 | `MAX_TAGS_PER_RUN` | `400` | Vocabulary entries scored in one run; the rest are counted as dropped. |
 | `DESCRIPTION_DAILY_LIMIT` | `50` | Descriptions the vocabulary trigger builds for one reader in a UTC day. |
 

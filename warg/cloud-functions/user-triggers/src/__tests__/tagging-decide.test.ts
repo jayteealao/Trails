@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TaggingConfigError, readTaggingConfig } from '../tagging/config.js';
-import { isInactiveReader, isNotPage, decideTag, noneFit, taggingStartGate } from '../tagging/decide.js';
+import { isInactiveReader,
+  isListedReader, isNotPage, decideTag, noneFit, taggingStartGate } from '../tagging/decide.js';
 
 const bars = { applyThreshold: 0.7, suggestThreshold: 0.5 };
 const READABLE = { archives: { readability: { status: 'success', gcs_path: 'gs://bucket/archives/a/readability/output.md.gz' } } };
@@ -148,6 +149,7 @@ test('with no values set the config is the defaults, with tagging off', withEnv(
     anyFitThreshold: 0.5,
     pageThreshold: 0.3,
     activeDays: 30,
+    readers: [],
     maxTagsPerRun: 400,
     descriptionDailyLimit: 50,
   });
@@ -213,3 +215,16 @@ test('isInactiveReader: a reader not seen for more than activeDays, or with no a
   assert.equal(isInactiveReader(Date.parse('2026-03-11T03:11:41Z'), now, 30), true);
   assert.equal(isInactiveReader(undefined, now, 30), true);
 });
+
+test('isListedReader: an empty list tags every reader, a list only the readers it names', () => {
+  assert.equal(isListedReader('u1', []), true);
+  assert.equal(isListedReader('u1', ['u1']), true);
+  assert.equal(isListedReader('u2', ['u1']), false);
+});
+
+test(
+  'TAGGING_READERS is read as a list of uids, blanks and spaces dropped',
+  withEnv({ TAGGING_READERS: ' u1, ,u2 ' }, () => {
+    assert.deepEqual(readTaggingConfig().readers, ['u1', 'u2']);
+  })
+);

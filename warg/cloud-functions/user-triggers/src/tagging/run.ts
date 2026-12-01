@@ -18,7 +18,7 @@ import {
 } from '@warg/shared/tag-contract';
 import { isDuplicateName, normaliseTagName } from './candidate.js';
 import { TaggingConfigError, readTaggingConfig, type TaggingConfig } from './config.js';
-import { decideTag, isInactiveReader, isNotPage, noneFit, taggingStartGate } from './decide.js';
+import { decideTag, isInactiveReader, isListedReader, isNotPage, noneFit, taggingStartGate } from './decide.js';
 import { GeminiRejectedError, GeminiUnavailableError, type GeminiReply, type GeminiRequest } from './gemini-client.js';
 import { buildProposalRequest, parseProposal } from './gemini-prompts.js';
 import { JevRejectedError, JevUnavailableError, isTooLong, type JevAnswer, type JevRequest } from './jev-client.js';
@@ -480,6 +480,11 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   // A disabled run reads nothing else: no vocabulary, no text, no model call.
   const gate = taggingStartGate(config, sharedArticle);
   if ('skip' in gate) return finish({ outcome: 'skipped', reason: gate.skip, retryable: false, counts });
+
+  // A reader missing from TAGGING_READERS (when it lists any) is not tagged.
+  if (!isListedReader(uid, config.readers)) {
+    return finish({ outcome: 'skipped', reason: 'reader_not_listed', retryable: false, counts });
+  }
 
   // An unused account (no sign-in or session for activeDays) is not tagged:
   // nothing is read and no model is asked, so it spends nothing.

@@ -79,6 +79,11 @@ export function isInactiveReader(lastActiveMs: number | undefined, nowMs: number
   return lastActiveMs === undefined || nowMs - lastActiveMs > activeDays * DAY_MS;
 }
 
+/** Whether a reader may be tagged: the list is empty (every reader), or names them. */
+export function isListedReader(uid: string, readers: readonly string[]): boolean {
+  return readers.length === 0 || readers.includes(uid);
+}
+
 export interface Bars {
   applyThreshold: number;
   suggestThreshold: number;
