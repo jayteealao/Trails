@@ -106,7 +106,7 @@ async function tagSaver(
     return {
       uid,
       itemId,
-      result: { outcome: 'failed', reason: 'run_error', retryable: true, counts, scores: [], writes: [], usage: emptyUsage() },
+      result: { outcome: 'failed', reason: 'run_error', retryable: true, counts, scores: [], textShrinks: 0, writes: [], usage: emptyUsage() },
       error,
     };
   }

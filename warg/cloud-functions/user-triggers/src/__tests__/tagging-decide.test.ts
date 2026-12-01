@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TaggingConfigError, readTaggingConfig } from '../tagging/config.js';
-import { decideTag, noneFit, taggingStartGate } from '../tagging/decide.js';
+import { isNotPage, decideTag, noneFit, taggingStartGate } from '../tagging/decide.js';
 
 const bars = { applyThreshold: 0.7, suggestThreshold: 0.5 };
 const READABLE = { archives: { readability: { status: 'success', gcs_path: 'gs://bucket/archives/a/readability/output.md.gz' } } };
@@ -110,6 +110,7 @@ const NAMES = [
   'TAG_NAME_MAX_CHARS',
   'DESCRIPTION_SOURCE_ARTICLES',
   'ANY_FIT_THRESHOLD',
+  'PAGE_THRESHOLD',
   'MAX_TAGS_PER_RUN',
   'DESCRIPTION_DAILY_LIMIT',
 ];
@@ -144,6 +145,7 @@ test('with no values set the config is the defaults, with tagging off', withEnv(
     tagNameMaxChars: 32,
     descriptionSourceArticles: 5,
     anyFitThreshold: 0.5,
+    pageThreshold: 0.3,
     maxTagsPerRun: 400,
     descriptionDailyLimit: 50,
   });
@@ -170,6 +172,7 @@ for (const [name, value] of [
   ['TAG_NAME_MAX_CHARS', '-1'],
   ['DESCRIPTION_SOURCE_ARTICLES', '-3'],
   ['ANY_FIT_THRESHOLD', '2'],
+  ['PAGE_THRESHOLD', '0'],
   ['MAX_TAGS_PER_RUN', '-5'],
   ['DESCRIPTION_DAILY_LIMIT', '-1'],
 ] as const) {
@@ -189,3 +192,11 @@ test('a suggest bar at or above the apply bar throws', withEnv({ TAG_APPLY_THRES
 test('a negative text cap throws', withEnv({ TAGGING_MAX_TEXT_CHARS: '-5' }, () => {
   assert.throws(() => readTaggingConfig(), /TAGGING_MAX_TEXT_CHARS/);
 }));
+
+test('isNotPage is a web-page answer below the bar; an unsure, missing or bad answer keeps the tags', () => {
+  assert.equal(isNotPage(0.05, 0.3), true);
+  assert.equal(isNotPage(0.3, 0.3), false);
+  assert.equal(isNotPage(0.5, 0.3), false);
+  assert.equal(isNotPage(undefined, 0.3), false);
+  assert.equal(isNotPage(Number.NaN, 0.3), false);
+});

@@ -43,6 +43,9 @@ export function tagQuestion(entry: VocabularyEntry): JevNoul {
 /** The key of the extra question: does any tag of the vocabulary fit the article? */
 export const ANY_FIT_KEY = 'any_fit';
 
+/** The key of the question that asks whether the text is a web page at all, not a notice shown in its place. */
+export const IS_PAGE_KEY = 'is_page';
+
 /** The key of the one question that scores a proposed new tag. */
 export const NEW_TAG_KEY = 'new_tag';
 
@@ -57,12 +60,28 @@ function anyFitQuestion(): JevNoul {
   };
 }
 
+function isPageQuestion(): JevNoul {
+  return {
+    type: 'noul',
+    instructions: 'Does `article.text` hold the content of a web page, such as an article, post or documentation?',
+    criteria: {
+      true: '`article.text` is what the page says: an article, blog post, essay, documentation, or a reference, product or discussion page.',
+      false:
+        '`article.text` is a notice shown in place of the page: a browser or server error, a "page not found", a CAPTCHA or bot check, a login, paywall or cookie wall, or a request to enable JavaScript.',
+    },
+  };
+}
+
 /**
  * The request for one article: the state holds the article and the names of
  * the vocabulary under `tags`, each entry gets one question under the key
  * `tag_<n>`, and one more question under `any_fit` asks whether any of them
- * fits. `keyToTag` maps each tag key back to its entry; `any_fit` and any
- * other key have no tag.
+ * fits. One question under `is_page` asks whether the text is a web page
+ * at all, so a run can drop the tags of an error page or a bot wall; it is
+ * asked even with an empty vocabulary, alone. `keyToTag` maps each tag key
+ * back to its entry; `any_fit`, `is_page` and any other key have no tag. An
+ * empty vocabulary leaves `tags` out of the state, so the model does not read
+ * an empty list as a signal.
  */
 export function buildJevRequest(
   model: string,
@@ -77,12 +96,11 @@ export function buildJevRequest(
     keyToTag.set(key, entry);
   });
   if (entries.length > 0) questions[ANY_FIT_KEY] = anyFitQuestion();
+  questions[IS_PAGE_KEY] = isPageQuestion();
+  const state: Record<string, unknown> = { article: { title: article.title, text: article.text } };
+  if (entries.length > 0) state['tags'] = entries.map((entry) => entry.name);
   return {
-    request: {
-      model,
-      state: { article: { title: article.title, text: article.text }, tags: entries.map((entry) => entry.name) },
-      questions,
-    },
+    request: { model, state, questions },
     keyToTag,
   };
 }

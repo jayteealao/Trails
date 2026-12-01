@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { JevRejectedError, JevUnavailableError, askJev, type JevRequest } from '../tagging/jev-client.js';
+import { isTooLong, JevRejectedError, JevUnavailableError, askJev, type JevRequest } from '../tagging/jev-client.js';
 
 // The Jev client against a scripted fetch: each call is recorded and answered
 // by the next scripted step (a response, a thrown error, or a hang until abort).
@@ -155,4 +155,12 @@ test('the key never appears in an error message, even when the service echoes it
     assert.ok(error instanceof Error && !error.message.includes(KEY));
     return true;
   });
+});
+
+test('isTooLong is a 400 whose body names max_tokens_exceeded, and nothing else', () => {
+  assert.equal(isTooLong(new JevRejectedError(400, '{"detail":{"code":"max_tokens_exceeded"}}', 0, 1)), true);
+  assert.equal(isTooLong(new JevRejectedError(400, '{"detail":"bad criteria"}', 0, 1)), false);
+  assert.equal(isTooLong(new JevRejectedError(402, 'max_tokens_exceeded', 0, 1)), false);
+  assert.equal(isTooLong(new JevUnavailableError(529, 'max_tokens_exceeded', 0, 1)), false);
+  assert.equal(isTooLong(new Error('max_tokens_exceeded')), false);
 });

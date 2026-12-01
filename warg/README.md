@@ -696,7 +696,7 @@ Settings (`cloud-functions/user-triggers/.env`; each has a default, see
 | `JEV_MODEL` | `jev-1.14.0` | The model. |
 | `TAG_APPLY_THRESHOLD` | `0.7` | An approved tag at or above it is applied. |
 | `TAG_SUGGEST_THRESHOLD` | `0.5` | A tag at or above it, and below the apply bar, is suggested. Must be below the apply bar. |
-| `TAGGING_MAX_TEXT_CHARS` | `60000` | Characters of article text sent per article. |
+| `TAGGING_MAX_TEXT_CHARS` | `60000` | Characters of article text sent per article. A request Jev still refuses as too long (`max_tokens_exceeded`: dense text such as code takes more tokens per character) goes again with half the text, up to four times. |
 | `JEV_API_URL` | `https://api.typesafe.ai` | The model service. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | The Gemini model of new-tag proposals and descriptions. |
 | `GEMINI_API_URL` | `https://generativelanguage.googleapis.com` | The Gemini API. |
@@ -704,6 +704,7 @@ Settings (`cloud-functions/user-triggers/.env`; each has a default, see
 | `TAG_NAME_MAX_CHARS` | `32` | The longest proposed tag name. |
 | `DESCRIPTION_SOURCE_ARTICLES` | `5` | Articles read to write a tag's description. |
 | `ANY_FIT_THRESHOLD` | `0.5` | Below this answer to "does any tag fit?", a new tag is proposed. |
+| `PAGE_THRESHOLD` | `0.3` | The tag request also asks whether the text is a web page at all. Below this answer (an error page, a CAPTCHA, a login or cookie wall) the run writes no tag, proposes none, and the status says `skipped` / `not_a_page`. |
 | `MAX_TAGS_PER_RUN` | `400` | Vocabulary entries scored in one run; the rest are counted as dropped. |
 | `DESCRIPTION_DAILY_LIMIT` | `50` | Descriptions the vocabulary trigger builds for one reader in a UTC day. |
 

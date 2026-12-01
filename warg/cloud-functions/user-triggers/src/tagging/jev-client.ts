@@ -60,6 +60,8 @@ export class JevUnavailableError extends Error {
 /** Jev refused the request (a 4xx other than 408 and 429). Retrying the same request does not help. */
 export class JevRejectedError extends Error {
   readonly status: number;
+  /** The reply body, cut short and with the key removed. */
+  readonly detail: string;
   readonly retries: number;
   readonly latencyMs: number;
 
@@ -67,12 +69,22 @@ export class JevRejectedError extends Error {
     super(`Jev rejected the request: ${status} ${detail}`);
     this.name = 'JevRejectedError';
     this.status = status;
+    this.detail = detail;
     this.retries = retries;
     this.latencyMs = latencyMs;
   }
 }
 
 const BODY_LIMIT = 300;
+
+/**
+ * Whether Jev refused the request for being longer than the model's context
+ * (`400 max_tokens_exceeded`: the state with all questions, or the state with
+ * any one question). The same request with a shorter text may pass.
+ */
+export function isTooLong(error: unknown): boolean {
+  return error instanceof JevRejectedError && error.status === 400 && error.detail.includes('max_tokens_exceeded');
+}
 
 /** 408, 429 and 5xx pass; a later attempt may succeed. */
 export function isRetryableStatus(status: number): boolean {

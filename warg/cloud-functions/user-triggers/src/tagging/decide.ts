@@ -58,6 +58,16 @@ export function noneFit(input: {
   return !input.probabilities.some((p) => p !== undefined && Number.isFinite(p) && p >= input.suggestThreshold);
 }
 
+/**
+ * Whether the text is not a web page at all (an error page, a bot check, a
+ * login or cookie wall), so the run writes no tag and proposes none: the "is
+ * it a web page?" answer is below `pageThreshold`. A missing answer, or one in
+ * the unsure band above the bar, keeps the tags.
+ */
+export function isNotPage(isPage: number | undefined, pageThreshold: number): boolean {
+  return isPage !== undefined && Number.isFinite(isPage) && isPage < pageThreshold;
+}
+
 export interface Bars {
   applyThreshold: number;
   suggestThreshold: number;

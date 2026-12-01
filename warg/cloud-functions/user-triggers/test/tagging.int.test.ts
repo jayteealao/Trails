@@ -11,6 +11,7 @@ import {
   fakeGemini,
   fakeJev,
   fakeText,
+  articleText,
   fixtureScores,
   geminiFixture,
   injectedText,
@@ -264,7 +265,7 @@ describe('tagging run on the emulator', () => {
     const after = await seedShared();
     await seedSaver(U1, ITEM1, { rust: 'approved' });
     const gemini = fakeGemini();
-    await readiness(after, deps(fakeJev({ scores: {} }), fakeText(), {}, gemini));
+    await readiness(after, deps(fakeJev({ scores: {}, isPage: null }), fakeText(), {}, gemini));
     expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'jev_rejected' });
     expect(gemini.requests).toHaveLength(0);
     expect(Object.keys(await tagDocs(U1, ITEM1))).toHaveLength(0);
@@ -352,6 +353,54 @@ describe('tagging run on the emulator', () => {
     expect(text.loads).toEqual([]);
   });
 
+  it('a text that is clearly not a web page writes no tag, proposes none, and skips with not_a_page', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved', databases: 'approved' });
+    const jev = fakeJev({ isPage: 0.05, anyFit: 0.1 });
+    const gemini = fakeGemini();
+    const runs = await readiness(after, deps(jev, fakeText(), {}, gemini));
+    expect(runs[0]?.result).toMatchObject({ outcome: 'skipped', reason: 'not_a_page', isPage: 0.05, writes: [] });
+    expect(Object.keys(jev.requests[0]?.questions ?? {})).toEqual(['tag_0', 'tag_1', 'any_fit', 'is_page']);
+    expect(jev.requests).toHaveLength(1);
+    expect(gemini.fetches()).toBe(0);
+    expect(Object.keys(await tagDocs(U1, ITEM1))).toHaveLength(0);
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'skipped', reason: 'not_a_page' });
+  });
+
+  it('an unsure or missing web-page answer keeps the tags', async () => {
+    for (const isPage of [0.5, null]) {
+      await clearEmulator();
+      const after = await seedShared();
+      await seedSaver(U1, ITEM1, { rust: 'approved' });
+      await readiness(after, deps(fakeJev({ isPage }), fakeText()));
+      expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
+      expect(Object.keys(await tagDocs(U1, ITEM1))).toEqual([`${ITEM1}_rust`]);
+    }
+  });
+
+  it('a request too long for the model goes again with half the text until it fits', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const jev = fakeJev({ tooLongAbove: 3_000 });
+    const long = 'word '.repeat(2_000).trim();
+    const runs = await readiness(after, deps(jev, fakeText(long)));
+    const sent = jev.requests.map((request) => articleText(request).length);
+    expect(sent[0]).toBe(long.length);
+    expect(sent.at(-1)).toBeLessThanOrEqual(3_000);
+    expect(sent).toHaveLength(3);
+    expect(runs[0]?.result).toMatchObject({ outcome: 'tagged', textShrinks: 2 });
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
+  });
+
+  it('a request still too long after four halvings fails with jev_rejected', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    const jev = fakeJev({ tooLongAbove: 10 });
+    await readiness(after, deps(jev, fakeText('word '.repeat(2_000).trim())));
+    expect(jev.requests).toHaveLength(5);
+    expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'jev_rejected' });
+  });
+
   it('a re-delivered readiness event skips a saver it already tagged', async () => {
     const after = await seedShared();
     await seedSaver(U1, ITEM1, { rust: 'approved' });
@@ -421,7 +470,7 @@ describe('new-tag proposals on the emulator', () => {
     expect((await tagDocs(U1, ITEM1))[`${ITEM1}_zig`]).toMatchObject({ state: 'suggested', origin: 'gemini' });
   });
 
-  it('AC-3: an empty vocabulary sends no tag request and calls Gemini once', async () => {
+  it('AC-3: an empty vocabulary asks only whether the text is a web page, then calls Gemini once', async () => {
     const after = await seedShared();
     await seedSaver(U1, ITEM1, {});
     const jev = fakeJev({ scores: withZig() });
@@ -430,8 +479,10 @@ describe('new-tag proposals on the emulator', () => {
     await readiness(after, deps(jev, fakeText(), {}, gemini));
 
     expect(gemini.fetches()).toBe(1);
-    expect(jev.requests).toHaveLength(1);
-    expect(Object.keys(jev.requests[0]?.questions ?? {})).toEqual(['new_tag']);
+    expect(jev.requests).toHaveLength(2);
+    expect(Object.keys(jev.requests[0]?.questions ?? {})).toEqual(['is_page']);
+    expect(jev.requests[0]?.state).not.toHaveProperty('tags');
+    expect(Object.keys(jev.requests[1]?.questions ?? {})).toEqual(['new_tag']);
     expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
     expect((await vocabularyDocs(U1))['zig']).toMatchObject({ state: 'pending', origin: 'gemini' });
   });

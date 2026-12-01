@@ -22,6 +22,7 @@ export const TAGGING_DEFAULTS = {
   tagNameMaxChars: 32,
   descriptionSourceArticles: 5,
   anyFitThreshold: '0.5',
+  pageThreshold: '0.3',
   maxTagsPerRun: 400,
   descriptionDailyLimit: 50,
 } as const;
@@ -75,6 +76,11 @@ export const ANY_FIT_THRESHOLD = defineString('ANY_FIT_THRESHOLD', {
   default: TAGGING_DEFAULTS.anyFitThreshold,
   description: 'Below this answer to "does any of the reader’s tags fit?" a new tag is proposed (a number in (0, 1]).',
 });
+export const PAGE_THRESHOLD = defineString('PAGE_THRESHOLD', {
+  default: TAGGING_DEFAULTS.pageThreshold,
+  description:
+    'Below this answer to "is the text a web page?" (not an error page or a bot wall) a run writes no tag and proposes none (a number in (0, 1]).',
+});
 export const MAX_TAGS_PER_RUN = defineInt('MAX_TAGS_PER_RUN', {
   default: TAGGING_DEFAULTS.maxTagsPerRun,
   description: 'The most vocabulary entries scored in one run, so one transaction holds every write.',
@@ -109,6 +115,8 @@ export interface TaggingConfig {
   descriptionSourceArticles: number;
   /** Below it, the answer to "does any tag fit?" is a no and a new tag is proposed. */
   anyFitThreshold: number;
+  /** Below it, the answer to "is the text a web page?" is a no and the run writes no tag. */
+  pageThreshold: number;
   /** At most this many vocabulary entries are scored in one run. */
   maxTagsPerRun: number;
   /** At most this many descriptions are built by the trigger for one reader in a UTC day. */
@@ -170,6 +178,7 @@ export function readTaggingConfig(): TaggingConfig {
     ANY_FIT_THRESHOLD.name,
     ANY_FIT_THRESHOLD.value() || TAGGING_DEFAULTS.anyFitThreshold
   );
+  const pageThreshold = parseThreshold(PAGE_THRESHOLD.name, PAGE_THRESHOLD.value() || TAGGING_DEFAULTS.pageThreshold);
   const maxTagsPerRun = positiveInt(MAX_TAGS_PER_RUN.name, MAX_TAGS_PER_RUN.value() || TAGGING_DEFAULTS.maxTagsPerRun);
   const descriptionDailyLimit = positiveInt(
     DESCRIPTION_DAILY_LIMIT.name,
@@ -188,6 +197,7 @@ export function readTaggingConfig(): TaggingConfig {
     tagNameMaxChars,
     descriptionSourceArticles,
     anyFitThreshold,
+    pageThreshold,
     maxTagsPerRun,
     descriptionDailyLimit,
   };

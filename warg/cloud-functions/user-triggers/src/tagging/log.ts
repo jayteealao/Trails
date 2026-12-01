@@ -172,6 +172,10 @@ export function logTaggingRun(fields: {
     geminiOutputTokens: number;
     unmeasuredChars: { jevInput: number; geminiPrompt: number; geminiOutput: number };
   };
+  /** Jev's answer to "is the text a web page?", when the run asked it. */
+  isPage?: number;
+  /** How many times the text was halved to fit the model's context. */
+  textShrinks?: number;
 }): void {
   emit(runSeverity(fields.outcome, fields.retryable), {
     event: 'tagging_run',
@@ -191,6 +195,8 @@ export function logTaggingRun(fields: {
     proposal_outcome: fields.proposalOutcome ?? null,
     duration_ms: fields.durationMs,
     detail: fields.detail ?? null,
+    is_page: fields.isPage ?? null,
+    text_shrinks: fields.textShrinks ?? 0,
     jev_input_tokens: fields.usage?.jevInputTokens ?? 0,
     gemini_prompt_tokens: fields.usage?.geminiPromptTokens ?? 0,
     gemini_output_tokens: fields.usage?.geminiOutputTokens ?? 0,

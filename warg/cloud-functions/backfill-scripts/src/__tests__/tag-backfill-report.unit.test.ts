@@ -32,6 +32,7 @@ function outcome(overrides: Partial<TaggingOutcome> = {}): TaggingOutcome {
       { tag: 'databases', vocabState: 'approved', probability: 0.61, decision: 'suggested' },
       { tag: 'gardening', vocabState: 'approved', probability: 0.95, decision: 'tombstoned' },
     ],
+    textShrinks: 0,
     writes: [],
     usage: usage(1_000_000),
     ...overrides,

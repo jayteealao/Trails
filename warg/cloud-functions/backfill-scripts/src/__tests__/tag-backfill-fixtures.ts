@@ -29,6 +29,7 @@ export const CONFIG: TaggingConfig = {
   tagNameMaxChars: 32,
   descriptionSourceArticles: 5,
   anyFitThreshold: 0.5,
+  pageThreshold: 0.3,
   maxTagsPerRun: 400,
   descriptionDailyLimit: 50,
 };

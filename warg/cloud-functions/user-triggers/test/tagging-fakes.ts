@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { TAGGING_DEFAULTS, type TaggingConfig } from '../src/tagging/config.js';
 import { askGemini } from '../src/tagging/gemini-client.js';
 import { askJev, type JevRequest } from '../src/tagging/jev-client.js';
-import { ANY_FIT_KEY } from '../src/tagging/questions.js';
+import { ANY_FIT_KEY, IS_PAGE_KEY } from '../src/tagging/questions.js';
 import type { TaggingDeps } from '../src/tagging/run.js';
 
 /**
@@ -45,6 +45,7 @@ export function testConfig(overrides: Partial<TaggingConfig> = {}): TaggingConfi
     tagNameMaxChars: TAGGING_DEFAULTS.tagNameMaxChars,
     descriptionSourceArticles: TAGGING_DEFAULTS.descriptionSourceArticles,
     anyFitThreshold: 0.5,
+    pageThreshold: 0.3,
     maxTagsPerRun: TAGGING_DEFAULTS.maxTagsPerRun,
     descriptionDailyLimit: TAGGING_DEFAULTS.descriptionDailyLimit,
     ...overrides,
@@ -133,7 +134,11 @@ export interface FakeJev {
  * `failFirst` fetches answer 529 first; `hang` makes every fetch wait until
  * the client's timeout aborts it; `extra` adds answers under keys that were
  * not sent; `anyFit` answers the "does any tag fit?" question (unanswered
- * when absent). A proposed tag is scored by its name from `scores` too.
+ * when absent); `isPage` answers the "is the text a web page?" question
+ * (default 0.95; `null` leaves it unanswered); a request whose article text is
+ * longer than `tooLongAbove` characters is refused with Jev's
+ * `400 max_tokens_exceeded`. A proposed tag is scored by its name from
+ * `scores` too.
  */
 export function fakeJev(
   options: {
@@ -142,6 +147,8 @@ export function fakeJev(
     hang?: boolean;
     extra?: Record<string, number>;
     anyFit?: number;
+    isPage?: number | null;
+    tooLongAbove?: number;
   } = {}
 ): FakeJev {
   const scores = options.scores ?? fixtureScores();
@@ -157,6 +164,12 @@ export function fakeJev(
       });
     }
     if (fetches <= (options.failFirst ?? 0)) return new Response('overloaded', { status: 529 });
+    if (options.tooLongAbove !== undefined && isJevRequest(body) && articleText(body).length > options.tooLongAbove) {
+      return new Response(
+        JSON.stringify({ detail: { code: 'max_tokens_exceeded', message: 'The request is longer than the model context.' } }),
+        { status: 400 }
+      );
+    }
     const answers: Record<string, { noul: number }> = {};
     if (isJevRequest(body)) {
       for (const [key, question] of Object.entries(body.questions)) {
@@ -165,6 +178,8 @@ export function fakeJev(
         if (p !== undefined) answers[key] = { noul: p };
       }
       if (ANY_FIT_KEY in body.questions && options.anyFit !== undefined) answers[ANY_FIT_KEY] = { noul: options.anyFit };
+      const isPage = options.isPage === undefined ? 0.95 : options.isPage;
+      if (IS_PAGE_KEY in body.questions && isPage !== null) answers[IS_PAGE_KEY] = { noul: isPage };
     }
     for (const [key, p] of Object.entries(options.extra ?? {})) answers[key] = { noul: p };
     return new Response(JSON.stringify({ answers, usage: { input_tokens: 1234 } }), { status: 200 });
@@ -179,6 +194,13 @@ export function fakeJev(
 
 function isJevRequest(value: unknown): value is JevRequest {
   return typeof value === 'object' && value !== null && 'questions' in value && 'state' in value;
+}
+
+/** The article text in the state of a request, or '' when it has none. */
+export function articleText(request: JevRequest): string {
+  const article = request.state['article'];
+  const text = typeof article === 'object' && article !== null ? Reflect.get(article, 'text') : undefined;
+  return typeof text === 'string' ? text : '';
 }
 
 export interface FakeText {

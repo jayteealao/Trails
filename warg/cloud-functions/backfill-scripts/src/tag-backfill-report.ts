@@ -70,6 +70,10 @@ export interface ArticleRow {
   /** The writes the run would make (dry run) or made (apply). */
   writes: PlannedWrite[];
   proposal?: ProposalSummary;
+  /** Jev's answer to "is the text a web page?", when the run asked it. */
+  isPage?: number;
+  /** How many times the text was halved to fit the model's context. */
+  textShrinks?: number;
   tokens: Tokens;
   costUsd: number;
 }
@@ -93,6 +97,8 @@ export function articleRow(input: {
     scores: outcome.scores,
     writes: outcome.writes,
     ...(outcome.proposal === undefined ? {} : { proposal: outcome.proposal }),
+    ...(outcome.isPage === undefined ? {} : { isPage: outcome.isPage }),
+    textShrinks: outcome.textShrinks,
     tokens,
     costUsd: costOf(tokens),
   };

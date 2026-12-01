@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ANY_FIT_KEY,
+  IS_PAGE_KEY,
   NEW_TAG_KEY,
   buildCandidateRequest,
   buildJevRequest,
@@ -14,10 +15,11 @@ const entries: VocabularyEntry[] = [
   { name: 'cooking', state: 'pending' },
 ];
 
-test('one Noul per entry under tag_<n>, mapped back to its entry, and one any_fit Noul', () => {
+test('one Noul per entry under tag_<n>, mapped back to its entry, one any_fit Noul and one is_page Noul', () => {
   const { request, keyToTag } = buildJevRequest('jev-1.14.0', { title: 'A title', text: 'Some text' }, entries);
   assert.equal(request.model, 'jev-1.14.0');
-  assert.deepEqual(Object.keys(request.questions), ['tag_0', 'tag_1', ANY_FIT_KEY]);
+  assert.deepEqual(Object.keys(request.questions), ['tag_0', 'tag_1', ANY_FIT_KEY, IS_PAGE_KEY]);
+  assert.equal(keyToTag.has(IS_PAGE_KEY), false);
   assert.deepEqual([...keyToTag.keys()], ['tag_0', 'tag_1']);
   assert.equal(keyToTag.has(ANY_FIT_KEY), false);
   assert.equal(keyToTag.get('tag_0'), entries[0]);
@@ -59,13 +61,14 @@ test('a text with no whitespace before the limit is cut at the limit', () => {
   assert.equal(truncateText('abcdefghij', 4), 'abcd');
 });
 
-test('the any_fit Noul asks whether any tag in `tags` fits, and an empty vocabulary has no question', () => {
+test('the any_fit Noul asks whether any tag in `tags` fits, and an empty vocabulary asks only is_page, with no `tags`', () => {
   const { request } = buildJevRequest('m', { title: '', text: '' }, entries);
   assert.equal(request.questions[ANY_FIT_KEY]?.type, 'noul');
   assert.equal(request.questions[ANY_FIT_KEY]?.instructions, 'Does any tag listed in `tags` fit `article`?');
   assert.match(request.questions[ANY_FIT_KEY]?.criteria.true ?? '', /At least one tag in `tags`/);
   const empty = buildJevRequest('m', { title: '', text: '' }, []);
-  assert.deepEqual(empty.request.questions, {});
+  assert.deepEqual(Object.keys(empty.request.questions), [IS_PAGE_KEY]);
+  assert.deepEqual(empty.request.state, { article: { title: '', text: '' } });
 });
 
 test('a proposed tag is scored on its name alone, with the article only in the state', () => {
@@ -80,4 +83,15 @@ test('a proposed tag is scored on its name alone, with the article only in the s
     },
   });
   assert.deepEqual(request.state, { article: { title: 'T', text: 'body' } });
+});
+
+test('the is_page Noul asks about `article.text` and names the notices that stand in for a page', () => {
+  const { request } = buildJevRequest('m', { title: '', text: '' }, entries);
+  const question = request.questions[IS_PAGE_KEY];
+  assert.equal(question?.type, 'noul');
+  assert.match(question?.instructions ?? '', /`article.text`.*web page/);
+  assert.match(question?.criteria.true ?? '', /article, blog post/);
+  for (const notice of ['error', 'CAPTCHA', 'cookie wall', 'enable JavaScript']) {
+    assert.ok(question?.criteria.false.includes(notice), notice);
+  }
 });

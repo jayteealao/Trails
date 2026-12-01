@@ -18,13 +18,14 @@ import {
 } from '@warg/shared/tag-contract';
 import { isDuplicateName, normaliseTagName } from './candidate.js';
 import { TaggingConfigError, readTaggingConfig, type TaggingConfig } from './config.js';
-import { decideTag, noneFit, taggingStartGate } from './decide.js';
+import { decideTag, isNotPage, noneFit, taggingStartGate } from './decide.js';
 import { GeminiRejectedError, GeminiUnavailableError, type GeminiReply, type GeminiRequest } from './gemini-client.js';
 import { buildProposalRequest, parseProposal } from './gemini-prompts.js';
-import { JevRejectedError, JevUnavailableError, type JevAnswer, type JevRequest } from './jev-client.js';
+import { JevRejectedError, JevUnavailableError, isTooLong, type JevAnswer, type JevRequest } from './jev-client.js';
 import { logGeminiCall, logJevCall, logTaggingRun, redactDetail, type ProposalOutcome, type TaggingTrigger } from './log.js';
 import {
   ANY_FIT_KEY,
+  IS_PAGE_KEY,
   NEW_TAG_KEY,
   buildCandidateRequest,
   buildJevRequest,
@@ -36,7 +37,10 @@ import { TextUnavailableError } from './readability-text.js';
 /**
  * One tagging run: one reader, one saved article. It scores every tag of the
  * reader's vocabulary against the article's readability text in one model
- * request. When none of the tags fit (or there are none), it asks Gemini for
+ * request, which also asks whether the text is a web page at all; when it is
+ * clearly not (an error page, a bot wall), the run writes no tag, proposes
+ * none, and is skipped as `not_a_page`. A request too long for the model is
+ * sent again with half the text, a few times at most. When none of the tags fit (or there are none), it asks Gemini for
  * one new tag, scores that name with a second Jev request, and keeps it only
  * at or above the new-tag bar, as a suggestion and a pending vocabulary entry.
  * The tag docs, the new entry and the tagging status are written in one
@@ -166,10 +170,17 @@ export interface TaggingOutcome {
   /** Every tag the run scored, and what became of it (empty when it scored none). */
   scores: TagScore[];
   proposal?: ProposalSummary;
+  /** Jev's answer to "is the text a web page?", when it gave one. */
+  isPage?: number;
+  /** How many times the text was halved to fit the model's context. */
+  textShrinks: number;
   /** The writes the run made (none unless tagged); in a dry run, the writes it would make. */
   writes: PlannedWrite[];
   usage: ModelUsage;
 }
+
+/** At most this many times a request too long for the model goes again with half the text (60,000 characters down to 3,750). */
+const MAX_TEXT_SHRINKS = 4;
 
 const EMPTY_COUNTS: TaggingCounts = {
   vocabSize: 0,
@@ -412,6 +423,8 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   let proposal: ProposalSummary | undefined;
   let scores: TagScore[] = [];
   let writes: PlannedWrite[] = [];
+  let isPage: number | undefined;
+  let textShrinks = 0;
   const usage = emptyUsage();
 
   const finish = async (core: OutcomeCore, writeTheStatus = true, detail?: string): Promise<TaggingOutcome> => {
@@ -432,8 +445,18 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
       retryable: core.retryable,
       ...(detail === undefined ? {} : { detail }),
       usage,
+      ...(isPage === undefined ? {} : { isPage }),
+      textShrinks,
     });
-    return { ...core, scores, ...(proposal === undefined ? {} : { proposal }), writes, usage };
+    return {
+      ...core,
+      scores,
+      ...(proposal === undefined ? {} : { proposal }),
+      ...(isPage === undefined ? {} : { isPage }),
+      textShrinks,
+      writes,
+      usage,
+    };
   };
   const fail = (error: unknown) => {
     const failure = classifyFailure(error);
@@ -469,7 +492,8 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
     return fail(error);
   }
 
-  const article = { title: articleTitle(sharedArticle), text };
+  /** The text every model call reads; halved when the first request is too long for the model. */
+  let article = { title: articleTitle(sharedArticle), text };
 
   /**
    * One Jev request; a failure is logged as a `jev_call` and thrown on. A 2xx
@@ -478,7 +502,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
    * tag fits" and never leads to a Gemini proposal.
    */
   const ask = async (request: JevRequest): Promise<JevAnswer> => {
-    const callLog = { itemId, model: config.model, questionCount: Object.keys(request.questions).length, inputChars: text.length };
+    const callLog = { itemId, model: config.model, questionCount: Object.keys(request.questions).length, inputChars: article.text.length };
     let reply: JevAnswer;
     try {
       reply = await deps.askJev(request, config);
@@ -497,17 +521,28 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
     return reply;
   };
 
-  // An empty vocabulary has no tag to score: the run goes straight to a proposal.
-  let keyToTag = new Map<string, VocabularyEntry>();
-  let answers: Record<string, number> = {};
-  if (vocabulary.entries.length > 0) {
-    const built = buildJevRequest(config.model, article, vocabulary.entries);
-    keyToTag = built.keyToTag;
+  // One request scores every tag and asks whether the text is a web page; an
+  // empty vocabulary asks only that. The model's context is counted in tokens,
+  // and dense text (code, tables, non-Latin scripts) can pass the character cap
+  // and still not fit, so a request refused as too long goes again with half
+  // the text. The candidate request that may follow has one question and the
+  // same text, so it fits once this one does.
+  const { keyToTag } = buildJevRequest(config.model, article, vocabulary.entries);
+  let answers: Record<string, number>;
+  for (;;) {
     try {
-      answers = (await ask(built.request)).answers;
+      answers = (await ask(buildJevRequest(config.model, article, vocabulary.entries).request)).answers;
+      break;
     } catch (error) {
-      return fail(error);
+      if (!isTooLong(error) || textShrinks >= MAX_TEXT_SHRINKS) return fail(error);
+      textShrinks++;
+      article = { ...article, text: truncateText(article.text, Math.floor(article.text.length / 2)) };
     }
+  }
+
+  isPage = answers[IS_PAGE_KEY];
+  if (isNotPage(isPage, config.pageThreshold)) {
+    return finish({ outcome: 'skipped', reason: 'not_a_page', retryable: false, counts });
   }
 
   let candidate: Candidate | undefined;
