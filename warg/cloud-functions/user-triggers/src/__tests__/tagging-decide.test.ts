@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TaggingConfigError, readTaggingConfig } from '../tagging/config.js';
-import { isNotPage, decideTag, noneFit, taggingStartGate } from '../tagging/decide.js';
+import { isInactiveReader, isNotPage, decideTag, noneFit, taggingStartGate } from '../tagging/decide.js';
 
 const bars = { applyThreshold: 0.7, suggestThreshold: 0.5 };
 const READABLE = { archives: { readability: { status: 'success', gcs_path: 'gs://bucket/archives/a/readability/output.md.gz' } } };
@@ -111,6 +111,7 @@ const NAMES = [
   'DESCRIPTION_SOURCE_ARTICLES',
   'ANY_FIT_THRESHOLD',
   'PAGE_THRESHOLD',
+  'TAGGING_ACTIVE_DAYS',
   'MAX_TAGS_PER_RUN',
   'DESCRIPTION_DAILY_LIMIT',
 ];
@@ -146,6 +147,7 @@ test('with no values set the config is the defaults, with tagging off', withEnv(
     descriptionSourceArticles: 5,
     anyFitThreshold: 0.5,
     pageThreshold: 0.3,
+    activeDays: 30,
     maxTagsPerRun: 400,
     descriptionDailyLimit: 50,
   });
@@ -173,6 +175,7 @@ for (const [name, value] of [
   ['DESCRIPTION_SOURCE_ARTICLES', '-3'],
   ['ANY_FIT_THRESHOLD', '2'],
   ['PAGE_THRESHOLD', '0'],
+  ['TAGGING_ACTIVE_DAYS', '-1'],
   ['MAX_TAGS_PER_RUN', '-5'],
   ['DESCRIPTION_DAILY_LIMIT', '-1'],
 ] as const) {
@@ -199,4 +202,14 @@ test('isNotPage is a web-page answer below the bar; an unsure, missing or bad an
   assert.equal(isNotPage(0.5, 0.3), false);
   assert.equal(isNotPage(undefined, 0.3), false);
   assert.equal(isNotPage(Number.NaN, 0.3), false);
+});
+
+test('isInactiveReader: a reader not seen for more than activeDays, or with no account, is unused', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  const day = 24 * 60 * 60 * 1000;
+  assert.equal(isInactiveReader(now - 2 * 60 * 60 * 1000, now, 30), false);
+  assert.equal(isInactiveReader(now - 30 * day, now, 30), false);
+  assert.equal(isInactiveReader(now - 31 * day, now, 30), true);
+  assert.equal(isInactiveReader(Date.parse('2026-03-11T03:11:41Z'), now, 30), true);
+  assert.equal(isInactiveReader(undefined, now, 30), true);
 });

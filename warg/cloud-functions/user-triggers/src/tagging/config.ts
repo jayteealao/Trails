@@ -23,6 +23,7 @@ export const TAGGING_DEFAULTS = {
   descriptionSourceArticles: 5,
   anyFitThreshold: '0.5',
   pageThreshold: '0.3',
+  activeDays: 30,
   maxTagsPerRun: 400,
   descriptionDailyLimit: 50,
 } as const;
@@ -81,6 +82,11 @@ export const PAGE_THRESHOLD = defineString('PAGE_THRESHOLD', {
   description:
     'Below this answer to "is the text a web page?" (not an error page or a bot wall) a run writes no tag and proposes none (a number in (0, 1]).',
 });
+export const TAGGING_ACTIVE_DAYS = defineInt('TAGGING_ACTIVE_DAYS', {
+  default: TAGGING_DEFAULTS.activeDays,
+  description:
+    'A reader whose account has not been used (signed in or refreshed its session) for this many days is not tagged, so unused accounts spend nothing.',
+});
 export const MAX_TAGS_PER_RUN = defineInt('MAX_TAGS_PER_RUN', {
   default: TAGGING_DEFAULTS.maxTagsPerRun,
   description: 'The most vocabulary entries scored in one run, so one transaction holds every write.',
@@ -117,6 +123,8 @@ export interface TaggingConfig {
   anyFitThreshold: number;
   /** Below it, the answer to "is the text a web page?" is a no and the run writes no tag. */
   pageThreshold: number;
+  /** A reader not seen for this many days is not tagged. */
+  activeDays: number;
   /** At most this many vocabulary entries are scored in one run. */
   maxTagsPerRun: number;
   /** At most this many descriptions are built by the trigger for one reader in a UTC day. */
@@ -179,6 +187,7 @@ export function readTaggingConfig(): TaggingConfig {
     ANY_FIT_THRESHOLD.value() || TAGGING_DEFAULTS.anyFitThreshold
   );
   const pageThreshold = parseThreshold(PAGE_THRESHOLD.name, PAGE_THRESHOLD.value() || TAGGING_DEFAULTS.pageThreshold);
+  const activeDays = positiveInt(TAGGING_ACTIVE_DAYS.name, TAGGING_ACTIVE_DAYS.value() || TAGGING_DEFAULTS.activeDays);
   const maxTagsPerRun = positiveInt(MAX_TAGS_PER_RUN.name, MAX_TAGS_PER_RUN.value() || TAGGING_DEFAULTS.maxTagsPerRun);
   const descriptionDailyLimit = positiveInt(
     DESCRIPTION_DAILY_LIMIT.name,
@@ -198,6 +207,7 @@ export function readTaggingConfig(): TaggingConfig {
     descriptionSourceArticles,
     anyFitThreshold,
     pageThreshold,
+    activeDays,
     maxTagsPerRun,
     descriptionDailyLimit,
   };

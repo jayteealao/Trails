@@ -1,3 +1,4 @@
+import { getAuth } from 'firebase-admin/auth';
 import { TaggingConfigError } from './config.js';
 import { askGemini } from './gemini-client.js';
 import { askJev } from './jev-client.js';
@@ -15,6 +16,31 @@ function requireKey(name: string, read: () => string): string {
     throw new TaggingConfigError(`${name} is not configured; create it as a Secret Manager secret`);
   }
   return apiKey;
+}
+
+/** Whether an error from Firebase Auth says the user does not exist. */
+function isUserNotFound(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && Reflect.get(error, 'code') === 'auth/user-not-found';
+}
+
+/**
+ * When a reader's account was last used: the later of its last session
+ * refresh (the app refreshes it about hourly while open) and its last sign-in,
+ * or undefined when the account does not exist. Any other Auth error is
+ * thrown, so the run fails and is retried rather than treating the reader as
+ * unused.
+ */
+export async function readerLastActiveMs(uid: string): Promise<number | undefined> {
+  try {
+    const { metadata } = await getAuth().getUser(uid);
+    const times = [metadata.lastRefreshTime, metadata.lastSignInTime, metadata.creationTime]
+      .map((time) => (time ? Date.parse(time) : Number.NaN))
+      .filter((ms) => Number.isFinite(ms));
+    return times.length > 0 ? Math.max(...times) : undefined;
+  } catch (error) {
+    if (isUserNotFound(error)) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -36,6 +62,7 @@ export function makeTaggingDeps(keys: { typesafeApiKey: () => string; geminiApiK
         },
         request
       ),
+    readerLastActiveMs: (uid) => readerLastActiveMs(uid),
     askGemini: (request, config) =>
       askGemini(
         {

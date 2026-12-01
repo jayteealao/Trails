@@ -8,6 +8,8 @@ import { readTagState, type ScoredVocabularyState } from '@warg/shared/tag-contr
 
 export type StartSkip = 'disabled' | 'no_readability_text';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -66,6 +68,15 @@ export function noneFit(input: {
  */
 export function isNotPage(isPage: number | undefined, pageThreshold: number): boolean {
   return isPage !== undefined && Number.isFinite(isPage) && isPage < pageThreshold;
+}
+
+/**
+ * Whether a reader's account is unused: it was last seen (a sign-in or a
+ * session refresh) more than `activeDays` days before `nowMs`, or it has no
+ * account at all (`undefined`). An unused reader is not tagged.
+ */
+export function isInactiveReader(lastActiveMs: number | undefined, nowMs: number, activeDays: number): boolean {
+  return lastActiveMs === undefined || nowMs - lastActiveMs > activeDays * DAY_MS;
 }
 
 export interface Bars {

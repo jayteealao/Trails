@@ -18,7 +18,7 @@ import {
 } from '@warg/shared/tag-contract';
 import { isDuplicateName, normaliseTagName } from './candidate.js';
 import { TaggingConfigError, readTaggingConfig, type TaggingConfig } from './config.js';
-import { decideTag, isNotPage, noneFit, taggingStartGate } from './decide.js';
+import { decideTag, isInactiveReader, isNotPage, noneFit, taggingStartGate } from './decide.js';
 import { GeminiRejectedError, GeminiUnavailableError, type GeminiReply, type GeminiRequest } from './gemini-client.js';
 import { buildProposalRequest, parseProposal } from './gemini-prompts.js';
 import { JevRejectedError, JevUnavailableError, isTooLong, type JevAnswer, type JevRequest } from './jev-client.js';
@@ -62,6 +62,12 @@ export interface TaggingDeps {
   askJev: (request: JevRequest, config: TaggingConfig) => Promise<JevAnswer>;
   /** One Gemini request. Throws `GeminiUnavailableError`, `GeminiRejectedError` or `TaggingConfigError`. */
   askGemini: (request: GeminiRequest, config: TaggingConfig) => Promise<GeminiReply>;
+  /**
+   * When the reader's account was last used (signed in or refreshed its
+   * session), in ms, or undefined when the account does not exist. Absent: no
+   * reader is treated as unused.
+   */
+  readerLastActiveMs?: (uid: string) => Promise<number | undefined>;
   nowMs?: () => number;
 }
 
@@ -474,6 +480,12 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   // A disabled run reads nothing else: no vocabulary, no text, no model call.
   const gate = taggingStartGate(config, sharedArticle);
   if ('skip' in gate) return finish({ outcome: 'skipped', reason: gate.skip, retryable: false, counts });
+
+  // An unused account (no sign-in or session for activeDays) is not tagged:
+  // nothing is read and no model is asked, so it spends nothing.
+  if (deps.readerLastActiveMs && isInactiveReader(await deps.readerLastActiveMs(uid), now(), config.activeDays)) {
+    return finish({ outcome: 'skipped', reason: 'inactive_reader', retryable: false, counts });
+  }
 
   const vocabulary = await readVocabulary(db, uid, descriptions, config.maxTagsPerRun);
   /** Every name the reader has, excluded ones included: a proposal must not repeat one. */

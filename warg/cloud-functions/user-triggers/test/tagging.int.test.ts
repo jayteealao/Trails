@@ -401,6 +401,24 @@ describe('tagging run on the emulator', () => {
     expect(await status(U1, ITEM1)).toMatchObject({ status: 'failed', reason: 'jev_rejected' });
   });
 
+  it('an unused account is not tagged: no text read, no model call, skipped with inactive_reader', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'approved' });
+    await seedSaver(U2, ITEM2, { rust: 'approved' });
+    const jev = fakeJev();
+    const text = fakeText();
+    const day = 24 * 60 * 60 * 1000;
+    const lastActive = async (uid: string) => (uid === U1 ? Date.now() - 2 * 60 * 60 * 1000 : Date.now() - 200 * day);
+    const runs = await readiness(after, deps(jev, text, { readerLastActiveMs: lastActive }));
+    const byUser = Object.fromEntries(runs.map((run) => [run.uid, run.result]));
+    expect(byUser[U1]).toMatchObject({ outcome: 'tagged' });
+    expect(byUser[U2]).toMatchObject({ outcome: 'skipped', reason: 'inactive_reader', writes: [] });
+    expect(jev.requests).toHaveLength(1);
+    expect(text.loads).toHaveLength(1);
+    expect(Object.keys(await tagDocs(U2, ITEM2))).toHaveLength(0);
+    expect(await status(U2, ITEM2)).toMatchObject({ status: 'skipped', reason: 'inactive_reader' });
+  });
+
   it('a re-delivered readiness event skips a saver it already tagged', async () => {
     const after = await seedShared();
     await seedSaver(U1, ITEM1, { rust: 'approved' });

@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_DESCRIPTION_CHARS,
   buildDescriptionRequest,
   buildProposalRequest,
   delimitArticle,
   parseDescription,
   parseProposal,
 } from '../tagging/gemini-prompts.js';
+import { MAX_DESCRIPTION_CHARS } from '../tagging/questions.js';
 
 const ok = (text: string) => ({ text, finishReason: 'STOP' });
 
@@ -58,7 +58,6 @@ test('both parsers refuse a reply that is not usable', () => {
     ['wrong_keys', ok('{"tag":"zig","description":"d","extra":"x"}')],
     ['wrong_type', ok('{"tag":3,"description":"d"}')],
     ['empty_description', ok('{"tag":"zig","description":"  "}')],
-    ['description_too_long', ok(JSON.stringify({ tag: 'zig', description: 'x'.repeat(MAX_DESCRIPTION_CHARS + 1) }))],
     ['blocked', { blocked: 'SAFETY' }],
     ['unfinished', { text: '{"tag":"zig","description":"d"}', finishReason: 'MAX_TOKENS' }],
     ['unfinished', { text: '{"tag":"zig","description":"d"}' }],
@@ -70,9 +69,19 @@ test('both parsers refuse a reply that is not usable', () => {
   assert.deepEqual(parseDescription(ok('nope')), { invalid: 'not_json' });
   assert.deepEqual(parseDescription(ok('{"description":"d","tag":"x"}')), { invalid: 'wrong_keys' });
   assert.deepEqual(parseDescription(ok('{"description":5}')), { invalid: 'wrong_type' });
-  assert.deepEqual(parseDescription(ok(JSON.stringify({ description: 'x'.repeat(601) }))), {
-    invalid: 'description_too_long',
-  });
   assert.deepEqual(parseDescription({ blocked: 'OTHER' }), { invalid: 'blocked' });
   assert.deepEqual(parseDescription({ text: '{"description":"d"}', finishReason: 'SAFETY' }), { invalid: 'unfinished' });
+});
+
+test('a description over the cap is cut to it at a sentence or a word, not refused', () => {
+  const long = 'Articles on systems programming in Rust, from ownership and lifetimes to async runtimes. ' + 'They also cover tooling, crates and performance work. '.repeat(3);
+  const proposal = parseProposal(ok(JSON.stringify({ tag: 'rust', description: long })));
+  assert.ok(!('invalid' in proposal));
+  if ('invalid' in proposal) return;
+  assert.equal(
+    proposal.description,
+    'Articles on systems programming in Rust, from ownership and lifetimes to async runtimes. They also cover tooling, crates and performance work.'
+  );
+  const words = parseDescription(ok(JSON.stringify({ description: 'word '.repeat(60) })));
+  assert.ok(!('invalid' in words) && words.description.length <= MAX_DESCRIPTION_CHARS && words.description.endsWith('word'));
 });

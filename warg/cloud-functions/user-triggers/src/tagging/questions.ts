@@ -22,10 +22,31 @@ export function tagInstructions(name: string): string {
   return `Does the tag "${name}" fit \`article\`?`;
 }
 
-/** What "yes" means: the tag's description, or, while it has none, that the article is mainly about the tag. */
+/**
+ * The longest tag description sent to the model or stored. Each tag of a
+ * reader is one question of every run, carrying its description, so the
+ * descriptions are most of a run's tokens.
+ */
+export const MAX_DESCRIPTION_CHARS = 150;
+
+/**
+ * The description cut to `maxChars`: at the end of its last whole sentence
+ * when that keeps at least half of the limit, otherwise at the last whitespace
+ * before the limit, with trailing punctuation dropped.
+ */
+export function capDescription(text: string, maxChars: number = MAX_DESCRIPTION_CHARS): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  const head = trimmed.slice(0, maxChars + 1);
+  const sentenceEnd = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? ')) + 1;
+  if (sentenceEnd >= maxChars / 2) return trimmed.slice(0, sentenceEnd);
+  return truncateText(trimmed, maxChars).replace(/[\s,;:.–—-]+$/, '');
+}
+
+/** What "yes" means: the tag's description (capped), or, while it has none, that the article is mainly about the tag. */
 export function tagTrueCriterion(entry: VocabularyEntry): string {
   const description = entry.description?.trim();
-  return description ? description : `\`article\` is mainly about ${entry.name}.`;
+  return description ? capDescription(description) : `\`article\` is mainly about ${entry.name}.`;
 }
 
 export function tagFalseCriterion(name: string): string {

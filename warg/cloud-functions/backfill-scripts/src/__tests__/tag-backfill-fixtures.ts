@@ -30,6 +30,7 @@ export const CONFIG: TaggingConfig = {
   descriptionSourceArticles: 5,
   anyFitThreshold: 0.5,
   pageThreshold: 0.3,
+  activeDays: 30,
   maxTagsPerRun: 400,
   descriptionDailyLimit: 50,
 };

@@ -6,6 +6,8 @@ import {
   NEW_TAG_KEY,
   buildCandidateRequest,
   buildJevRequest,
+  capDescription,
+  MAX_DESCRIPTION_CHARS,
   truncateText,
   type VocabularyEntry,
 } from '../tagging/questions.js';
@@ -94,4 +96,23 @@ test('the is_page Noul asks about `article.text` and names the notices that stan
   for (const notice of ['error', 'CAPTCHA', 'cookie wall', 'enable JavaScript']) {
     assert.ok(question?.criteria.false.includes(notice), notice);
   }
+});
+
+test('capDescription keeps a short description, cuts a long one at its last sentence, else at a word', () => {
+  assert.equal(capDescription('  About Rust.  '), 'About Rust.');
+  const twoSentences = 'This tag covers programming tutorials and guides on web development topics. ' + 'It includes JavaScript techniques, HTML5 features, and mobile application building across many frameworks.';
+  assert.equal(capDescription(twoSentences), 'This tag covers programming tutorials and guides on web development topics.');
+  const oneSentence = 'Articles about ' + 'many different and varied things, '.repeat(8) + 'and more.';
+  const cut = capDescription(oneSentence);
+  assert.ok(cut.length <= MAX_DESCRIPTION_CHARS);
+  assert.ok(!/[,\s]$/.test(cut));
+});
+
+test('a stored description longer than the cap is sent capped', () => {
+  const description = 'Covers databases, storage engines and query planners, from indexes to replication. ' + 'x '.repeat(200);
+  const { request } = buildJevRequest('m', { title: '', text: '' }, [{ name: 'db', state: 'approved', description }]);
+  assert.equal(
+    request.questions['tag_0']?.criteria.true,
+    'Covers databases, storage engines and query planners, from indexes to replication.'
+  );
 });

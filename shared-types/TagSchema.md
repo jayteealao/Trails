@@ -84,7 +84,7 @@ docs with one collection-group query on `tagging`.
 | Field    | Type                  | Required | Notes |
 | -------- | --------------------- | -------- | ----- |
 | `status` | string: tagging status | required | `tagged`, `failed` or `skipped` (see Values). |
-| `reason` | string                | optional | Why it failed or was skipped, such as `disabled`, `no_readability_text`, `not_a_page`, `jev_unavailable` or `retry_exhausted`. Absent or empty when tagged. Never carries a tag name. |
+| `reason` | string                | optional | Why it failed or was skipped, such as `disabled`, `no_readability_text`, `not_a_page`, `inactive_reader`, `jev_unavailable` or `retry_exhausted`. Absent or empty when tagged. Never carries a tag name. |
 | `at`     | number (epoch ms)     | required | The time of the write. |
 
 ## Values
