@@ -155,3 +155,5 @@ export {
   readTagState,
   readTagOrigin,
 } from './tag-contract.js';
+
+export { toMarkdown, type ReadabilityMarkdownInput } from './readability-markdown.js';

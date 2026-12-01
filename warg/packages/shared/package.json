@@ -17,6 +17,14 @@
       "types": "./dist/archive-ids.d.ts",
       "import": "./dist/archive-ids.js"
     },
+    "./readability-markdown": {
+      "types": "./dist/readability-markdown.d.ts",
+      "import": "./dist/readability-markdown.js"
+    },
+    "./render-content": {
+      "types": "./dist/render-content.d.ts",
+      "import": "./dist/render-content.js"
+    },
     "./tag-contract": {
       "types": "./dist/tag-contract.d.ts",
       "import": "./dist/tag-contract.js"

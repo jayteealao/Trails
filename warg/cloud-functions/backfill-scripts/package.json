@@ -8,7 +8,7 @@
     "node": "22"
   },
   "scripts": {
-    "build:deps": "pnpm --filter @warg/user-triggers run build:link",
+    "build:deps": "pnpm --filter @warg/user-triggers run build:link && pnpm --filter @warg/shared run build",
     "build": "pnpm run build:deps && tsc",
     "typecheck": "pnpm run build:deps && tsc --noEmit",
     "test": "pnpm run build && node --test \"dist/__tests__/*.unit.test.js\"",
@@ -19,14 +19,18 @@
     "merge": "node dist/merge-pass-a.js",
     "rederive": "node dist/rederive-pass-b.js",
     "seed-vocabulary": "node dist/vocabulary-seed.js",
-    "tag": "node dist/tag-backfill.js"
+    "tag": "node dist/tag-backfill.js",
+    "derive-readability": "node dist/readability-derive.js"
   },
   "dependencies": {
-    "firebase-admin": "14.5.0"
+    "@mozilla/readability": "^0.6.0",
+    "firebase-admin": "14.5.0",
+    "linkedom": "0.18.13"
   },
   "devDependencies": {
     "@types/node": "22.20.1",
     "@warg/article-writer": "workspace:*",
+    "@warg/shared": "workspace:*",
     "@warg/url-normalizer": "workspace:*",
     "@warg/user-triggers": "workspace:*",
     "typescript": "^5.7.0",

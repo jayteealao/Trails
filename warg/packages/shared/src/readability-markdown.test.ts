@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { ReadabilityResult } from './types.js';
-import { toMarkdown } from './markdown.js';
+import { toMarkdown } from './readability-markdown.js';
 
 function makeResult(overrides: Partial<ReadabilityResult> = {}): ReadabilityResult {
   return {

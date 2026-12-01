@@ -131,9 +131,15 @@ importers:
 
   cloud-functions/backfill-scripts:
     dependencies:
+      '@mozilla/readability':
+        specifier: ^0.6.0
+        version: 0.6.0
       firebase-admin:
         specifier: 14.5.0
         version: 14.5.0
+      linkedom:
+        specifier: 0.18.13
+        version: 0.18.13
     devDependencies:
       '@types/node':
         specifier: 22.20.1
@@ -141,6 +147,9 @@ importers:
       '@warg/article-writer':
         specifier: workspace:*
         version: link:../../packages/article-writer
+      '@warg/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@warg/url-normalizer':
         specifier: workspace:*
         version: link:../../packages/url-normalizer

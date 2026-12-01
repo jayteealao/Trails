@@ -1,12 +1,11 @@
 import { parseHTML } from 'linkedom';
 import { Readability } from '@mozilla/readability';
-import { readInternalJsonRequest, storeArtifact } from '@warg/shared';
+import { readInternalJsonRequest, storeArtifact, toMarkdown } from '@warg/shared';
 import type {
   ReadabilityRequest,
   ReadabilityResult,
   ReadabilitySuccessResponse
 } from './types.js';
-import { toMarkdown } from './markdown.js';
 import { extractLeadImage } from './lead-image.js';
 
 export default {
