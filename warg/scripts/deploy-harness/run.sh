@@ -186,6 +186,8 @@ scenario_full_success() {
   done
   expect_calls 7 '^gcloud functions describe .* --region us-central1 --project trails-e428e'
   expect_calls 3 '^gcloud run services get-iam-policy .* --region us-central1 --project trails-e428e --format=json$'
+  expect_calls 4 '^gcloud functions describe .* --region europe-west1 --project trails-e428e'
+  expect_calls 4 '^gcloud run services get-iam-policy .* --region europe-west1 --project trails-e428e --format=json$'
   expect_row "function:user-triggers" deployed ".* invoker private"
   expect_calls 1 '^firebase deploy --only firestore:rules,firestore:indexes,storage --project trails-e428e --non-interactive --config firebase.json'
   expect_row "rules:firestore" deployed "firestore-[0-9]+ sha256:[0-9a-f]{12} grace 20.*"
@@ -594,8 +596,9 @@ scenario_fn_new_updatetime() {
   expect_row "function:backfill-archiver" deployed "backfillArchiver@.* backfillStatus@.* articleStatusDerive@.*"
   expect_row "function:dashboard-api" deployed "dashboardApi@.*"
   expect_row "function:user-triggers" deployed "onUserArticleSave@.* invoker private"
-  expect_calls 3 '^gcloud run services get-iam-policy '
-  expect_calls 1 '^gcloud run services get-iam-policy onuserarticlesave '
+  expect_calls 7 '^gcloud run services get-iam-policy '
+  expect_calls 1 '^gcloud run services get-iam-policy onuserarticlesave --region us-central1 '
+  expect_calls 1 '^gcloud run services get-iam-policy onsharedarticlereadable --region europe-west1 '
   expect_calls 1 '^gcloud run services get-iam-policy backfillarchiver '
   expect_calls 1 '^gcloud run services get-iam-policy articlestatusderive '
   expect_no_out '^worker:warg-dashboard '

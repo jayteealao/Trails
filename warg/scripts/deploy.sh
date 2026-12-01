@@ -843,6 +843,16 @@ private_functions_for() {
   esac
 }
 
+# The region of one function. A Firestore trigger with no region option is
+# placed by firebase-tools in the region of the database (eur3 → europe-west1);
+# every other function runs in FUNCTION_REGION.
+function_region_for() {
+  case "$1" in
+    onSharedArticleReadable|onUserArticleLinked|onTagVocabularyWritten|onArticleTagWritten) echo "europe-west1" ;;
+    *) echo "$FUNCTION_REGION" ;;
+  esac
+}
+
 # Deploy configuration each codebase requires in cloud-functions/<fn>/.env
 # (firebase-tools would otherwise prompt for it). It must name every param of
 # REQUIRED_PARAMS in check-function-bundle.mjs; a unit test compares the two.
@@ -896,7 +906,7 @@ check_invokers() {
   for name in $(private_functions_for "$fn"); do
     svc="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
     rc=0
-    policy="$(gcloud run services get-iam-policy "$svc" --region "$FUNCTION_REGION" --project "$FIREBASE_PROJECT" --format=json 2>"$WORK_DIR/err")" || rc=$?
+    policy="$(gcloud run services get-iam-policy "$svc" --region "$(function_region_for "$name")" --project "$FIREBASE_PROJECT" --format=json 2>"$WORK_DIR/err")" || rc=$?
     if [ "$rc" -ne 0 ]; then
       cat "$WORK_DIR/err" >&2
       fail_target "$target" failed "$rc" "IAM policy read for $name exited $rc"
@@ -930,7 +940,7 @@ deploy_cloud_fn() {
   local name out update state detail=""
   for name in $(function_names_for "$fn"); do
     rc=0
-    out="$(gcloud functions describe "$name" --region "$FUNCTION_REGION" --project "$FIREBASE_PROJECT" --format="value(updateTime,state)" 2>"$WORK_DIR/err")" || rc=$?
+    out="$(gcloud functions describe "$name" --region "$(function_region_for "$name")" --project "$FIREBASE_PROJECT" --format="value(updateTime,state)" 2>"$WORK_DIR/err")" || rc=$?
     if [ "$rc" -ne 0 ]; then
       cat "$WORK_DIR/err" >&2
       fail_target "$target" failed "$rc" "gcloud functions describe $name exited $rc"
