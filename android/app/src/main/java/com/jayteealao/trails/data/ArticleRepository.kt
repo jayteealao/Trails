@@ -329,13 +329,14 @@ class ArticleRepositoryImpl @Inject constructor(
 
     /**
      * The vocabulary change that applying [tag] makes: a new approved entry of the reader's,
-     * or a proposed (pending) entry approved; null when [tag] is approved already.
+     * or a proposed (pending) entry approved; null when [tag] is approved already, or excluded
+     * (the reader still uses an excluded tag by hand, and it stays out of automatic tagging).
      */
     private suspend fun approvedVocabulary(tag: String, now: Long): TagVocabularyEntry? {
         val entry = articleDao.getVocabularyEntry(tag)
         return when {
             entry == null -> TagVocabularyEntry(tag, TagRow.APPROVED, TagRow.MANUAL, now, now, pendingPush = true)
-            entry.state == TagRow.APPROVED -> null
+            entry.state == TagRow.APPROVED || entry.state == TagRow.EXCLUDED -> null
             else -> entry.copy(state = TagRow.APPROVED, updatedAt = changeTime(now, entry.updatedAt), pendingPush = true)
         }
     }

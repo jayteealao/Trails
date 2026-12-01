@@ -506,6 +506,12 @@ describe('tag vocabulary (users/{uid}/tagVocabulary/{name})', () => {
     await assertSucceeds(getDoc(doc(ownerDb(), path)));
   });
 
+  it('owner excluding an approved entry, and creating an excluded one, is allowed', async () => {
+    await seedDoc(committed, path, { ...entry, description: 'The Zig programming language.' });
+    await assertSucceeds(setDoc(doc(ownerDb(), path), { state: 'excluded', updatedAt: NOW + 1 }, { merge: true }));
+    await assertSucceeds(setDoc(doc(ownerDb(), `users/${OWNER}/tagVocabulary/later`), { ...entry, name: 'later', state: 'excluded' }));
+  });
+
   it.each([
     ['suggested', { ...entry, state: 'suggested' }],
     ['rejected', { ...entry, state: 'rejected' }],

@@ -62,13 +62,14 @@ no reader uses them.
 
 ## Tag vocabulary fields
 
-`users/{uid}/tagVocabulary/{name}`: the tags a person has, and the tags the
-backend proposed. The backend tags articles against this list.
+`users/{uid}/tagVocabulary/{name}`: the tags a person has, the tags the
+backend proposed, and the tags the person keeps out of automatic tagging. The
+backend tags articles against the approved and pending entries.
 
 | Field         | Type                     | Required | Written by |
 | ------------- | ------------------------ | -------- | ---------- |
 | `name`        | string                   | required | owner, server — equals the doc id. |
-| `state`       | string: vocabulary state | required | owner, server — `approved` or `pending` (see Values). |
+| `state`       | string: vocabulary state | required | owner, server — `approved`, `pending` or `excluded` (see Values). |
 | `description` | string                   | optional | server only — a hidden description of what the tag means, built from the person's articles that carry it. Never shown in the app. |
 | `origin`      | string: origin           | optional (absent reads `manual`) | owner may write only `manual`; the server writes `auto` and `gemini`. |
 | `createdAt`   | number (epoch ms)        | optional | owner, server. |
@@ -95,6 +96,7 @@ docs with one collection-group query on `tagging`.
 | `removed`   | tag state        | The tombstone: the person removed the tag or dismissed the suggestion. |
 | `approved`  | vocabulary state | A tag the person has or approved. The backend may apply it. |
 | `pending`   | vocabulary state | A tag the backend proposed that the person has not approved. The backend may only ever suggest it. |
+| `excluded`  | vocabulary state | A tag the person has but keeps out of automatic tagging. The backend never scores, describes or proposes it; the person may still apply it by hand, which leaves it excluded. |
 | `manual`    | origin           | Added by the person. |
 | `auto`      | origin           | Applied or suggested by the backend from the person's vocabulary. |
 | `gemini`    | origin           | A new tag the backend proposed. |

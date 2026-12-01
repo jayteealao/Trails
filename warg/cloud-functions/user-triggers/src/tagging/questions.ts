@@ -1,4 +1,4 @@
-import type { VocabularyState } from '@warg/shared/tag-contract';
+import type { ScoredVocabularyState } from '@warg/shared/tag-contract';
 import type { JevNoul, JevRequest } from './jev-client.js';
 
 /**
@@ -13,7 +13,7 @@ import type { JevNoul, JevRequest } from './jev-client.js';
 /** One tag of a reader's vocabulary, as the run reads it. */
 export interface VocabularyEntry {
   name: string;
-  state: VocabularyState;
+  state: ScoredVocabularyState;
   /** The hidden description of the tag, when one was built. */
   description?: string;
 }

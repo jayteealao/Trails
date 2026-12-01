@@ -133,6 +133,19 @@ class DeletedFiltersQueryTest {
     }
 
     @Test
+    fun allTags_listsApprovedAndExcludedVocabulary_butNotPending() = runTest {
+        dao.upsertVocabulary(
+            listOf(
+                TagVocabularyEntry("approved", TagRow.APPROVED, TagRow.MANUAL, 1, 1),
+                TagVocabularyEntry("excluded", TagRow.EXCLUDED, TagRow.MANUAL, 1, 1),
+                TagVocabularyEntry("pending", TagRow.PENDING, TagRow.GEMINI, 1, 1),
+            )
+        )
+
+        assertEquals(listOf("approved", "excluded"), dao.getAllTags().first())
+    }
+
+    @Test
     fun allTags_dropsTagWhenItsArticleIsDeleted() = runTest {
         dao.upsertArticles(listOf(article("live-3", "Solo hikes")))
         dao.insertArticleTags(listOf(tag("live-3", "solo")))

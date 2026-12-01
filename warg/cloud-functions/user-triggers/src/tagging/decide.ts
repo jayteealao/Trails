@@ -1,4 +1,4 @@
-import { readTagState, type VocabularyState } from '@warg/shared/tag-contract';
+import { readTagState, type ScoredVocabularyState } from '@warg/shared/tag-contract';
 
 /**
  * The decisions of a tagging run, as pure functions: whether a run starts at
@@ -78,7 +78,7 @@ export type TagDecision = { write: 'applied' | 'suggested' } | { skip: 'tombston
  */
 export function decideTag(
   existing: Record<string, unknown> | undefined,
-  vocabState: VocabularyState,
+  vocabState: ScoredVocabularyState,
   probability: number | undefined,
   bars: Bars
 ): TagDecision {

@@ -224,7 +224,7 @@ The rules hold the shared tag contract,
 - `users/{uid}/articles/{itemId}/tags/{itemId}_{tag}` — one doc per tag on an
   article. The owner writes only the contract fields, never `probability`, and
   `origin` only as `manual`; a removal is the same doc with `state: removed`.
-- `users/{uid}/tagVocabulary/{name}` — the user's tags, approved or pending. The
+- `users/{uid}/tagVocabulary/{name}` — the user's tags, approved, pending or excluded. The
   owner never writes `description`.
 - `users/{uid}/articles/{itemId}/tagging/status` — how the last tagging run
   ended. The owner reads it; no client writes it.

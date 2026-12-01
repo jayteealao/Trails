@@ -118,6 +118,16 @@ async function written(after: Record<string, unknown> | undefined, d: Descriptio
 }
 
 describe('tag descriptions', () => {
+  it('an excluded entry gets no description and costs no Gemini call', async () => {
+    for (const id of ['a1', 'a2']) await seedTagged(U1, id, 'rust');
+    const after = await seedEntry(U1, 'rust', { state: 'excluded' });
+    const gemini = fakeGemini({ replies: [geminiFixture('gemini-description-response.json')] });
+
+    expect(await written(after, descriptionDeps(gemini))).toBeUndefined();
+    expect(gemini.fetches()).toBe(0);
+    expect((await vocabularyRef(U1, 'rust').get()).data()).toEqual(after);
+  });
+
   it("AC-9: a new entry gets one description built from only the reader's articles, never rebuilt", async () => {
     for (const id of ['a1', 'a2', 'a3']) await seedTagged(U1, id, 'rust');
     await seedTagged(U2, 'c1', 'rust');

@@ -70,7 +70,7 @@ async function seedShared(readable = true): Promise<Record<string, unknown>> {
   return data;
 }
 
-async function seedSaver(uid: string, itemId: string, vocabulary: Record<string, 'approved' | 'pending'>): Promise<void> {
+async function seedSaver(uid: string, itemId: string, vocabulary: Record<string, 'approved' | 'pending' | 'excluded'>): Promise<void> {
   await userArticle(uid, itemId).set({ url: 'https://example.com/borrow-checker', canonicalId: SHARED });
   for (const [name, state] of Object.entries(vocabulary)) {
     await db.collection('users').doc(uid).collection('tagVocabulary').doc(name).set({
@@ -143,6 +143,19 @@ describe('tagging run on the emulator', () => {
     await seedSaver(U1, ITEM1, { gardening: 'pending' });
     await readiness(after, deps(fakeJev(), fakeText()));
     expect((await tagDocs(U1, ITEM1))[`${ITEM1}_gardening`]).toMatchObject({ state: 'suggested', origin: 'auto', probability: 0.95 });
+  });
+
+  it('an excluded tag is never asked about or written, while the other tags are scored', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { rust: 'excluded', databases: 'approved' });
+    const jev = fakeJev();
+
+    await readiness(after, deps(jev, fakeText()));
+
+    expect(JSON.stringify(jev.requests[0])).not.toContain('"rust"');
+    expect(JSON.stringify(jev.requests[0])).toContain('"databases"');
+    expect(Object.keys(await tagDocs(U1, ITEM1))).toEqual([`${ITEM1}_databases`]);
+    expect((await vocabularyDocs(U1))['rust']).toMatchObject({ state: 'excluded' });
   });
 
   it("AC-4: a run for U2 sends only U2's vocabulary and writes only U2's docs", async () => {
@@ -384,6 +397,19 @@ describe('new-tag proposals on the emulator', () => {
     expect(jev.requests).toHaveLength(2);
     expect(Object.keys(jev.requests[1]?.questions ?? {})).toEqual(['new_tag']);
     expect(await status(U1, ITEM1)).toMatchObject({ status: 'tagged' });
+  });
+
+  it('a proposal of an excluded name is a duplicate: nothing is written and the entry stays excluded', async () => {
+    const after = await seedShared();
+    await seedSaver(U1, ITEM1, { cooking: 'approved', zig: 'excluded' });
+    const gemini = fakeGemini();
+
+    const runs = await readiness(after, deps(fakeJev({ scores: withZig() }), fakeText(), {}, gemini));
+
+    expect(gemini.fetches()).toBe(1);
+    expect(runs[0]?.result).toMatchObject({ outcome: 'tagged', proposal: { outcome: 'duplicate', name: 'zig' } });
+    expect((await tagDocs(U1, ITEM1))[`${ITEM1}_zig`]).toBeUndefined();
+    expect((await vocabularyDocs(U1))['zig']).toEqual({ name: 'zig', state: 'excluded', origin: 'manual', createdAt: 1, updatedAt: 1 });
   });
 
   it('AC-3: no tag at 0.5 calls Gemini once', async () => {

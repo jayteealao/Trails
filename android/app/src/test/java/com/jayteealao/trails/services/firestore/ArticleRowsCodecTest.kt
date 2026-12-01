@@ -225,6 +225,7 @@ class ArticleRowsCodecTest {
             vocabularyFromFirestore("garden", stored),
         )
         assertNull(vocabularyFromFirestore("garden", mapOf("state" to "removed")))
+        assertEquals(TagRow.EXCLUDED, vocabularyFromFirestore("later", mapOf("state" to "excluded"))!!.state)
     }
 
     @Test

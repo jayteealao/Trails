@@ -27,8 +27,11 @@ object TagRow {
     /** A vocabulary tag the backend proposed; only ever suggested until the reader approves it. */
     const val PENDING = TagWire.Vocabulary.STATE_PENDING
 
+    /** A tag of the reader's that the backend never scores; applying it by hand keeps it excluded. */
+    const val EXCLUDED = TagWire.Vocabulary.STATE_EXCLUDED
+
     val STATES = setOf(APPLIED, SUGGESTED, REMOVED)
-    val VOCABULARY_STATES = setOf(APPROVED, PENDING)
+    val VOCABULARY_STATES = setOf(APPROVED, PENDING, EXCLUDED)
 }
 
 /**
@@ -38,7 +41,7 @@ object TagRow {
 @Entity(tableName = "tag_vocabulary")
 data class TagVocabularyEntry(
     @PrimaryKey val name: String,
-    /** [TagRow.APPROVED] or [TagRow.PENDING]. */
+    /** [TagRow.APPROVED], [TagRow.PENDING] or [TagRow.EXCLUDED]. */
     val state: String,
     /** Who added the entry: [TagRow.MANUAL], [TagRow.AUTO] or [TagRow.GEMINI]. */
     val origin: String,

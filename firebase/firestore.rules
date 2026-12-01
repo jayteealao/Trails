@@ -29,7 +29,7 @@ service cloud.firestore {
     }
 
     function isVocabularyState(v) {
-      return v in ['approved', 'pending'];
+      return v in ['approved', 'pending', 'excluded'];
     }
 
     // True when the field is absent or an integer (epoch milliseconds).
@@ -181,8 +181,9 @@ service cloud.firestore {
         }
       }
 
-      // Tag vocabulary: one doc per tag the user has (approved) or the server
-      // proposed (pending), keyed by the tag name. The owner may approve a
+      // Tag vocabulary: one doc per tag the user has (approved), the server
+      // proposed (pending) or the user keeps out of automatic tagging
+      // (excluded), keyed by the tag name. The owner may approve a
       // pending tag but never writes its description, and writes origin only
       // as 'manual'.
       match /tagVocabulary/{tagId} {

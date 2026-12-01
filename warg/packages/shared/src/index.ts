@@ -131,6 +131,7 @@ export {
 export type {
   TagState,
   VocabularyState,
+  ScoredVocabularyState,
   TagOrigin,
   TaggingStatus,
   ArticleTagDoc,
@@ -144,6 +145,7 @@ export {
   TAGGING_STATUS_DOC,
   TAG_STATES,
   VOCABULARY_STATES,
+  SCORED_VOCABULARY_STATES,
   TAG_ORIGINS,
   TAGGING_STATUSES,
   tagDocId,

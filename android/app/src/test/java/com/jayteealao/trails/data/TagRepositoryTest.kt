@@ -187,6 +187,24 @@ class TagRepositoryTest {
     }
 
     @Test
+    fun addTag_ofAnExcludedTag_appliesIt_andLeavesTheTagExcluded() = runTest {
+        seed()
+        dao.upsertVocabulary(listOf(TagVocabularyEntry("later", TagRow.EXCLUDED, TagRow.MANUAL, 500, 1_000)))
+
+        repository.addTag("a1", "later")
+
+        assertEquals(TagRow.APPLIED, dao.getTagRow("a1", "later")!!.state)
+        val entry = dao.getVocabularyEntry("later")!!
+        assertEquals(TagRow.EXCLUDED, entry.state)
+        assertFalse(entry.pendingPush)
+
+        push()
+
+        assertEquals(TagRow.APPLIED, tagDoc("later")!!["state"])
+        assertNull(vocabularyDoc("later"))
+    }
+
+    @Test
     fun addTag_overATombstone_appliesItAsTheReadersOwn() = runTest {
         seed()
         repository.dismissSuggestion("a1", "moss")

@@ -79,15 +79,15 @@ internal object ArticleSql {
     """
 
     /**
-     * The reader's tags: the approved vocabulary, with or without an article (an approved new
-     * tag is in the list at once), and the applied tags with at least one non-deleted article,
+     * The reader's tags: the approved and excluded vocabulary, with or without an article (an
+     * approved new tag is in the list at once), and the applied tags with at least one non-deleted article,
      * matched by itemId or resolvedId as in [TAG_LIST_BY_TAG] (a tag a full sync restored before
      * its vocabulary entry arrived). Pending vocabulary, suggestions and tombstones are left out.
      * Reading `article` also makes the Flow re-emit on deletes.
      */
     const val ALL_TAGS = """
         SELECT tag FROM (
-            SELECT v.name AS tag FROM tag_vocabulary AS v WHERE v.state = '${TagRow.APPROVED}'
+            SELECT v.name AS tag FROM tag_vocabulary AS v WHERE v.state IN ('${TagRow.APPROVED}', '${TagRow.EXCLUDED}')
             UNION
             SELECT t.tag AS tag
             FROM article_tags AS t

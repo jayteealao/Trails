@@ -22,9 +22,17 @@ export const TAGGING_STATUS_DOC = 'status';
 export const TAG_STATES = ['applied', 'suggested', 'removed'] as const;
 export type TagState = (typeof TAG_STATES)[number];
 
-/** A `pending` tag was proposed by the backend and may only ever be suggested. */
-export const VOCABULARY_STATES = ['approved', 'pending'] as const;
+/**
+ * A `pending` tag was proposed by the backend and may only ever be suggested.
+ * An `excluded` tag stays the reader's own (they may still apply it by hand),
+ * but the backend never scores, describes or proposes it.
+ */
+export const VOCABULARY_STATES = ['approved', 'pending', 'excluded'] as const;
 export type VocabularyState = (typeof VOCABULARY_STATES)[number];
+
+/** The vocabulary states a tagging run scores. */
+export const SCORED_VOCABULARY_STATES = ['approved', 'pending'] as const satisfies readonly VocabularyState[];
+export type ScoredVocabularyState = (typeof SCORED_VOCABULARY_STATES)[number];
 
 /** The owner writes only `manual`; the server writes `auto` and `gemini`. */
 export const TAG_ORIGINS = ['manual', 'auto', 'gemini'] as const;

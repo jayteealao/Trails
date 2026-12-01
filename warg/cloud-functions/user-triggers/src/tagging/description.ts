@@ -224,11 +224,12 @@ export async function buildTagDescription(
 
 /**
  * users/{userId}/tagVocabulary/{name} was written. While tagging is on and
- * the entry exists with no description (created, approved, or seeded), builds
- * its description. A passing Gemini failure throws `TaggingRetryError` inside
- * the tagging retry window, so the event is delivered again; after it the
- * build stays `failed` until the entry is written again. The description write
- * itself fires this trigger once more, and that run does nothing.
+ * the entry exists, is not excluded and has no description (created,
+ * approved, or seeded), builds its description. A passing Gemini failure
+ * throws `TaggingRetryError` inside the tagging retry window, so the event is
+ * delivered again; after it the build stays `failed` until the entry is
+ * written again. The description write itself fires this trigger once more,
+ * and that run does nothing.
  */
 export async function handleVocabularyWritten(
   input: {
@@ -241,7 +242,8 @@ export async function handleVocabularyWritten(
   deps: DescriptionDeps
 ): Promise<DescriptionOutcome | undefined> {
   const { db, userId, name, after, eventTimeMs } = input;
-  if (!after || hasDescription(after)) return undefined;
+  // An excluded entry is never scored, so it needs no description.
+  if (!after || hasDescription(after) || after['state'] === 'excluded') return undefined;
   let config: TaggingConfig;
   try {
     config = (deps.config ?? readTaggingConfig)();

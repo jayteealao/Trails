@@ -53,6 +53,7 @@ internal object TagWire {
 
         const val STATE_APPROVED = "approved"
         const val STATE_PENDING = "pending"
+        const val STATE_EXCLUDED = "excluded"
     }
 
     /** `users/{uid}/articles/{itemId}/tagging/status`; read-only for the app. */

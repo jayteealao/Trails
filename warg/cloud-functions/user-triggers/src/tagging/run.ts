@@ -5,7 +5,7 @@ import {
   TAGGING_STATUS_DOC,
   TAGS_COLLECTION,
   TAG_VOCABULARY_COLLECTION,
-  VOCABULARY_STATES,
+  SCORED_VOCABULARY_STATES,
   isUsableTagName,
   readTagOrigin,
   readTagState,
@@ -14,7 +14,7 @@ import {
   type TagVocabularyDoc,
   type TaggingStatus,
   type TaggingStatusDoc,
-  type VocabularyState,
+  type ScoredVocabularyState,
 } from '@warg/shared/tag-contract';
 import { isDuplicateName, normaliseTagName } from './candidate.js';
 import { TaggingConfigError, readTaggingConfig, type TaggingConfig } from './config.js';
@@ -107,7 +107,7 @@ export type ScoreDecision = 'applied' | 'suggested' | 'unchanged' | 'tombstoned'
 /** One tag of the vocabulary as the run scored it. */
 export interface TagScore {
   tag: string;
-  vocabState: VocabularyState;
+  vocabState: ScoredVocabularyState;
   probability?: number;
   decision: ScoreDecision;
 }
@@ -228,23 +228,30 @@ export async function writeStatus(
 }
 
 /**
- * The reader's vocabulary: every entry with a usable name and state, at most
- * `maxTagsPerRun`. An entry with no stored description takes its
- * description from `descriptions`, when it has one there.
+ * The reader's vocabulary: every scored entry (approved or pending) with a
+ * usable name, at most `maxTagsPerRun`, and the names of the excluded entries,
+ * which are never scored but still count as names the reader has. An entry
+ * with no stored description takes its description from `descriptions`, when
+ * it has one there.
  */
 async function readVocabulary(
   db: Firestore,
   uid: string,
   descriptions: ReadonlyMap<string, string> | undefined,
   maxTagsPerRun: number
-): Promise<{ entries: VocabularyEntry[]; dropped: number }> {
+): Promise<{ entries: VocabularyEntry[]; excluded: string[]; dropped: number }> {
   const snap = await db.collection('users').doc(uid).collection(TAG_VOCABULARY_COLLECTION).get();
   const entries: VocabularyEntry[] = [];
+  const excluded: string[] = [];
   let dropped = 0;
   for (const doc of snap.docs) {
     const data = doc.data();
     const name = typeof data['name'] === 'string' ? data['name'] : doc.id;
-    const state = VOCABULARY_STATES.find((s) => s === data['state']);
+    if (data['state'] === 'excluded') {
+      excluded.push(name);
+      continue;
+    }
+    const state = SCORED_VOCABULARY_STATES.find((s) => s === data['state']);
     if (!state || !isUsableTagName(name) || entries.length >= maxTagsPerRun) {
       dropped++;
       continue;
@@ -253,7 +260,7 @@ async function readVocabulary(
     const description = stored ?? descriptions?.get(name);
     entries.push(description === undefined ? { name, state } : { name, state, description });
   }
-  return { entries, dropped };
+  return { entries, excluded, dropped };
 }
 
 function articleTitle(sharedArticle: Record<string, unknown> | undefined): string {
@@ -446,6 +453,8 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   if ('skip' in gate) return finish({ outcome: 'skipped', reason: gate.skip, retryable: false, counts });
 
   const vocabulary = await readVocabulary(db, uid, descriptions, config.maxTagsPerRun);
+  /** Every name the reader has, excluded ones included: a proposal must not repeat one. */
+  const knownNames = [...vocabulary.entries.map((entry) => entry.name), ...vocabulary.excluded];
   counts = {
     ...counts,
     vocabSize: vocabulary.entries.length,
@@ -514,7 +523,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
     })
   ) {
     geminiCalled = true;
-    const request = buildProposalRequest(article, vocabulary.entries.map((entry) => entry.name));
+    const request = buildProposalRequest(article, knownNames);
     try {
       geminiReply = await deps.askGemini(request, config);
     } catch (error) {
@@ -526,7 +535,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
     const reply = geminiReply;
     addGeminiUsage(usage, request, reply);
     try {
-      const judged = await judgeProposal(reply, article, vocabulary.entries, config, ask);
+      const judged = await judgeProposal(reply, article, knownNames, config, ask);
       if ('outcome' in judged) proposal = judged;
       else candidate = judged;
     } catch (error) {
@@ -604,13 +613,14 @@ function vocabularyRef(db: Firestore, uid: string, name: string) {
 
 /**
  * The checks of a proposal before anything is written, in order: a usable
- * reply, a safe name, not a spelling of a vocabulary name, and a Jev score of
- * the name at or above the new-tag bar. A Jev failure is thrown.
+ * reply, a safe name, not a spelling of a name the reader has (excluded names
+ * included), and a Jev score of the name at or above the new-tag bar. A Jev
+ * failure is thrown.
  */
 async function judgeProposal(
   reply: GeminiReply,
   article: { title: string; text: string },
-  entries: readonly VocabularyEntry[],
+  knownNames: readonly string[],
   config: TaggingConfig,
   ask: (request: JevRequest) => Promise<JevAnswer>
 ): Promise<Candidate | ProposalSummary> {
@@ -619,7 +629,7 @@ async function judgeProposal(
   const normalised = normaliseTagName(proposal.tag, config.tagNameMaxChars);
   if ('reject' in normalised) return { outcome: 'rejected' };
   const { name } = normalised;
-  if (isDuplicateName(name, entries.map((entry) => entry.name))) return { outcome: 'duplicate', name };
+  if (isDuplicateName(name, knownNames)) return { outcome: 'duplicate', name };
   const scored = await ask(buildCandidateRequest(config.model, article, name));
   const probability = scored.answers[NEW_TAG_KEY];
   if (probability === undefined) return { outcome: 'below_bar', name };
