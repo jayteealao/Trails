@@ -287,6 +287,49 @@ interface ArticleDao {
     @Upsert
     suspend fun upsertTagRows(rows: List<ArticleTags>)
 
+    /** How many tag rows of [itemId] were changed on this phone and not sent yet. */
+    @Query("SELECT COUNT(*) FROM article_tags WHERE itemId = :itemId AND pendingPush = 1")
+    suspend fun countPendingTagRows(itemId: String): Int
+
+    /**
+     * Merge [pulled] tag rows of [itemIds] with the local rows and store the rows [merge] takes,
+     * in one transaction, so a local tag change ([applyLocalTagChange]) cannot land between the
+     * read of the local row and the write of the merged one and be overwritten. Returns the
+     * rows taken.
+     */
+    @Transaction
+    suspend fun mergeRemoteTagRows(
+        itemIds: List<String>,
+        pulled: List<ArticleTags>,
+        merge: (local: ArticleTags?, remote: ArticleTags) -> ArticleTags?,
+    ): List<ArticleTags> {
+        if (pulled.isEmpty()) return emptyList()
+        val local = getTagRowsForArticles(itemIds).associateBy { it.itemId to it.tag }
+        val taken = pulled.mapNotNull { merge(local[it.itemId to it.tag], it) }
+        if (taken.isNotEmpty()) upsertTagRows(taken)
+        return taken
+    }
+
+    /**
+     * Store a restored article whose remote version won, stamped as backed up at [stampedAt],
+     * and merge its [tags] with the local rows, in one transaction. A tag change made on this
+     * phone and not sent yet survives the merge, and the article version is then raised above
+     * the stamp, so the next push still selects the article and sends the change. Returns the
+     * tag rows taken.
+     */
+    @Transaction
+    suspend fun restoreRemoteArticle(
+        article: Article,
+        stampedAt: Long,
+        tags: List<ArticleTags>,
+        merge: (local: ArticleTags?, remote: ArticleTags) -> ArticleTags?,
+    ): List<ArticleTags> {
+        upsertRestoredArticle(article, stampedAt)
+        val taken = mergeRemoteTagRows(listOf(article.itemId), tags, merge)
+        if (countPendingTagRows(article.itemId) > 0) bumpArticleVersion(article.itemId, stampedAt + 1)
+        return taken
+    }
+
     /**
      * Raise the article version for a local change: always later than the stored one, so the
      * push selects the article and a stamp of the old version no longer matches.
@@ -320,6 +363,21 @@ interface ArticleDao {
 
     @Upsert
     suspend fun upsertVocabulary(entries: List<TagVocabularyEntry>)
+
+    /**
+     * Merge [pulled] vocabulary entries with the local ones and store the entries [merge]
+     * takes, in one transaction, so a local vocabulary change cannot land between the read and
+     * the write and be overwritten. Returns the entries taken.
+     */
+    @Transaction
+    suspend fun mergeRemoteVocabularyEntries(
+        pulled: List<TagVocabularyEntry>,
+        merge: (local: TagVocabularyEntry?, remote: TagVocabularyEntry) -> TagVocabularyEntry?,
+    ): List<TagVocabularyEntry> {
+        val taken = pulled.mapNotNull { merge(getVocabularyEntry(it.name), it) }
+        if (taken.isNotEmpty()) upsertVocabulary(taken)
+        return taken
+    }
 
     /** Clear the push mark of [name] only while it still has the sent version [updatedAt]. */
     @Query("UPDATE tag_vocabulary SET pendingPush = 0 WHERE name = :name AND updatedAt = :updatedAt")

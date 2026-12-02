@@ -274,13 +274,17 @@ class FirestoreSyncManagerTest {
         // Local article is older → remote wins → conflict-update path is taken.
         val localArticle = Article(itemId = "r1", timeUpdated = 100)
         coEvery { articleDao.getArticleById("r1") } returns localArticle
-        coEvery { articleDao.upsertRestoredArticle(any(), any()) } returns Unit
-        coEvery { articleDao.getTagRowsForArticles(listOf("r1")) } returns listOf(
+        val localRows = listOf(
             ArticleTags(itemId = "r1", tag = "local-only", updatedAt = 50),
             ArticleTags(itemId = "r1", tag = "garden", state = "removed", updatedAt = 50),
-        )
-        val stored = slot<List<ArticleTags>>()
-        coEvery { articleDao.upsertTagRows(capture(stored)) } returns Unit
+        ).associateBy { it.tag }
+        // The DAO transaction is mocked: it applies the manager's merge to the local rows.
+        var stored: List<ArticleTags> = emptyList()
+        coEvery { articleDao.restoreRemoteArticle(any(), any(), any(), any()) } coAnswers {
+            val tags = thirdArg<List<ArticleTags>>()
+            val merge = arg<(ArticleTags?, ArticleTags) -> ArticleTags?>(3)
+            tags.mapNotNull { merge(localRows[it.tag], it) }.also { stored = it }
+        }
 
         // batchRestoreArticleTags returns pre-fetched tags for the article.
         coEvery { firestoreBackupService.batchRestoreArticleTags(listOf("r1")) } returns mapOf(
@@ -307,7 +311,7 @@ class FirestoreSyncManagerTest {
 
         manager.performFullSync()
 
-        assertEquals(listOf("kotlin"), stored.captured.map { it.tag })
+        assertEquals(listOf("kotlin"), stored.map { it.tag })
     }
 
     // ---- Conflict resolution (pure function, via reflection) ---------------
@@ -494,7 +498,7 @@ class FirestoreSyncManagerTest {
         // New-article path: no local row, remote is applied as-is.
         val remoteArticle = Article(itemId = "r1", timeUpdated = 200)
         coEvery { articleDao.getArticleById("r1") } returns null
-        coEvery { articleDao.upsertRestoredArticle(any(), any()) } returns Unit
+        coEvery { articleDao.restoreRemoteArticle(any(), any(), any(), any()) } returns emptyList()
         coEvery { firestoreBackupService.batchRestoreArticleTags(listOf("r1")) } returns emptyMap()
 
         coEvery { firestoreBackupService.getUserMetaSnapshot() } returns
@@ -511,7 +515,7 @@ class FirestoreSyncManagerTest {
         manager.performFullSync()
 
         coVerify(exactly = 1) {
-            articleDao.upsertRestoredArticle(match { it.itemId == "r1" }, any())
+            articleDao.restoreRemoteArticle(match { it.itemId == "r1" }, any(), any(), any())
         }
     }
 

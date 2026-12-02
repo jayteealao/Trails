@@ -367,4 +367,62 @@ class TagSyncRoundTripTest {
         assertEquals(now - 1_000, dao.getCursor(FirestoreSyncManager.CURSOR_TAGS))
         assertNull(dao.getCursor(FirestoreSyncManager.CURSOR_VOCABULARY))
     }
+
+    @Test
+    fun `a restore of a newer remote article keeps an unsent tag change eligible for the push`() = runTest {
+        dao.upsertArticles(listOf(article))
+        dao.recordPushResults(mapOf("a1" to article.timeUpdated), emptyList())
+        // The reader dismissed a suggestion offline: the row waits for a push.
+        dao.applyLocalTagChange(
+            ArticleTags(itemId = "a1", tag = "ferns", state = TagRow.REMOVED, updatedAt = now - 500, pendingPush = true),
+            vocabulary = null,
+            now = now - 500,
+        )
+        val stampedAt = now
+        val remote = article.copy(timeUpdated = now - 100, title = "Edited elsewhere")
+
+        dao.restoreRemoteArticle(
+            remote,
+            stampedAt,
+            listOf(ArticleTags(itemId = "a1", tag = "ferns", state = TagRow.SUGGESTED, origin = TagRow.GEMINI, updatedAt = now - 1_000)),
+            ::mergeRemoteTag,
+        )
+
+        val row = dao.getTagRow("a1", "ferns")
+        assertEquals(TagRow.REMOVED, row?.state)
+        assertTrue(row?.pendingPush == true)
+        val version = dao.getTimeUpdated("a1") ?: 0L
+        val stamp = dao.getSyncState("a1")?.backedUpAt ?: Long.MAX_VALUE
+        assertTrue("the article version $version must stay above its stamp $stamp", version > stamp)
+    }
+
+    @Test
+    fun `a restore with no unsent tag change leaves the article stamped at its version`() = runTest {
+        dao.upsertArticles(listOf(article))
+        val remote = article.copy(timeUpdated = now - 100)
+
+        dao.restoreRemoteArticle(remote, now, emptyList(), ::mergeRemoteTag)
+
+        assertEquals(now - 100, dao.getTimeUpdated("a1"))
+        assertEquals(now, dao.getSyncState("a1")?.backedUpAt)
+    }
+
+    @Test
+    fun `a pulled row merged in one transaction keeps a local dismissal that is not sent yet`() = runTest {
+        dao.upsertArticles(listOf(article))
+        dao.applyLocalTagChange(
+            ArticleTags(itemId = "a1", tag = "ferns", state = TagRow.REMOVED, updatedAt = now - 500, pendingPush = true),
+            vocabulary = null,
+            now = now - 500,
+        )
+
+        val taken = dao.mergeRemoteTagRows(
+            listOf("a1"),
+            listOf(ArticleTags(itemId = "a1", tag = "ferns", state = TagRow.SUGGESTED, origin = TagRow.GEMINI, updatedAt = now - 1_000)),
+            ::mergeRemoteTag,
+        )
+
+        assertTrue(taken.isEmpty())
+        assertEquals(TagRow.REMOVED, dao.getTagRow("a1", "ferns")?.state)
+    }
 }

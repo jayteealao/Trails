@@ -208,12 +208,7 @@ class FirestoreSyncManager @Inject constructor(
                 // came from Firestore, so it is by definition already backed up —
                 // without the stamp the next reconcile sweep re-uploads it (a billed
                 // write per pulled article).
-                articleDao.upsertRestoredArticle(
-                    remoteArticle.copy(normalizedUrl = remoteArticle.computeNormalizedUrl()),
-                    System.currentTimeMillis(),
-                )
-
-                mergeRemoteTags(remoteArticle.itemId, prefetchedTags)
+                restoreRemoteArticle(remoteArticle, prefetchedTags)
                 insertRemoteRows(remoteArticle.itemId, remoteRows)
 
                 Timber.d("Inserted new article ${remoteArticle.itemId} from remote")
@@ -223,12 +218,7 @@ class FirestoreSyncManager @Inject constructor(
                     // Remote won — the applied row exactly reflects Firestore, so it
                     // is already backed up. Stamping keeps it out of the reconcile
                     // sweep (local-wins rows below stay unstamped deliberately).
-                    articleDao.upsertRestoredArticle(
-                        remoteArticle.copy(normalizedUrl = remoteArticle.computeNormalizedUrl()),
-                        System.currentTimeMillis(),
-                    )
-
-                    mergeRemoteTags(remoteArticle.itemId, prefetchedTags)
+                    restoreRemoteArticle(remoteArticle, prefetchedTags)
                     insertRemoteRows(remoteArticle.itemId, remoteRows)
 
                     Timber.d("Updated article ${remoteArticle.itemId} from remote (remote newer)")
@@ -248,12 +238,24 @@ class FirestoreSyncManager @Inject constructor(
         }
     }
 
-    /** Store the remote tags of [itemId] that win over the local rows ([mergeRemoteTag]). */
+    /**
+     * Store a restored article whose remote version won, stamped as backed up, with the remote
+     * tags that win over the local rows ([mergeRemoteTag]), in one transaction. A tag change
+     * made on this phone and not sent yet keeps the article eligible for the next push.
+     */
+    private suspend fun restoreRemoteArticle(remoteArticle: Article, remoteTags: List<ArticleTags>) {
+        val taken = articleDao.restoreRemoteArticle(
+            remoteArticle.copy(normalizedUrl = remoteArticle.computeNormalizedUrl()),
+            System.currentTimeMillis(),
+            remoteTags,
+            ::mergeRemoteTag,
+        )
+        Timber.d("Merged ${remoteTags.size} remote tags for article ${remoteArticle.itemId}, took ${taken.size}")
+    }
+
+    /** Store the remote tags of [itemId] that win over the local rows ([mergeRemoteTag]), in one transaction. */
     private suspend fun mergeRemoteTags(itemId: String, remote: List<ArticleTags>) {
-        if (remote.isEmpty()) return
-        val local = articleDao.getTagRowsForArticles(listOf(itemId)).associateBy { it.tag }
-        val taken = remote.mapNotNull { mergeRemoteTag(local[it.tag], it) }
-        if (taken.isNotEmpty()) articleDao.upsertTagRows(taken)
+        val taken = articleDao.mergeRemoteTagRows(listOf(itemId), remote, ::mergeRemoteTag)
         Timber.d("Merged ${remote.size} remote tags for article $itemId, took ${taken.size}")
     }
 
@@ -1109,22 +1111,18 @@ class FirestoreSyncManager @Inject constructor(
             checkStillOwnedBy(user.uid)
 
             val pulledRows = remoteTags.values.flatten()
-            val localRows = articleDao.getTagRowsForArticles(remoteTags.keys.toList())
-                .associateBy { it.itemId to it.tag }
+            // The read of the local rows, the merge and the write are one transaction, so an
+            // approve or a dismiss made meanwhile is never overwritten by the pulled row.
             var keptLocalRemoval = 0
-            val taken = pulledRows.mapNotNull { remote ->
-                val local = localRows[remote.itemId to remote.tag]
+            val taken = articleDao.mergeRemoteTagRows(remoteTags.keys.toList(), pulledRows) { local, remote ->
                 mergeRemoteTag(local, remote).also {
                     if (it == null && local?.state == TagRow.REMOVED && remote.state != TagRow.REMOVED) keptLocalRemoval++
                 }
             }
-            if (taken.isNotEmpty()) articleDao.upsertTagRows(taken)
 
-            val takenVocabulary = mutableListOf<TagVocabularyEntry>()
-            for (remote in remoteVocabulary) {
-                mergeRemoteVocabulary(articleDao.getVocabularyEntry(remote.name), remote)?.let { takenVocabulary += it }
+            if (remoteVocabulary.isNotEmpty()) {
+                articleDao.mergeRemoteVocabularyEntries(remoteVocabulary, ::mergeRemoteVocabulary)
             }
-            if (takenVocabulary.isNotEmpty()) articleDao.upsertVocabulary(takenVocabulary)
 
             val newTagCursor = maxOf(tagCursor, pulledRows.maxOfOrNull { it.updatedAt } ?: 0L)
             if (newTagCursor > tagCursor) articleDao.setCursor(SyncCursor(CURSOR_TAGS, newTagCursor))
