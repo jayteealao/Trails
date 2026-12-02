@@ -7,6 +7,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -102,5 +103,22 @@ class GeminiClientTest {
 
         // Then
         assertEquals(message, result.message)
+    }
+
+    @Test
+    fun `summaryFromReply keeps a plain summary, trimmed`() {
+        assertEquals("Rivers carve valleys over millennia.", summaryFromReply("  Rivers carve valleys over millennia.\n"))
+        assertEquals("[David] sent us a tip about a company.", summaryFromReply("[David] sent us a tip about a company."))
+        assertEquals("{Alice, Bob}@example.edu wrote a paper.", summaryFromReply("{Alice, Bob}@example.edu wrote a paper."))
+    }
+
+    @Test
+    fun `summaryFromReply refuses an error object, a fenced JSON reply, the unreadable marker and a blank reply`() {
+        assertNull(summaryFromReply("{\"error\": \"Unable to access the specified URL to generate a summary.\"}"))
+        assertNull(summaryFromReply("```json\n{\"summary\": \"x\"}\n```"))
+        assertNull(summaryFromReply("[\"x\"]"))
+        assertNull(summaryFromReply("UNREADABLE"))
+        assertNull(summaryFromReply("unreadable."))
+        assertNull(summaryFromReply("   "))
     }
 }

@@ -18,6 +18,23 @@ import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** The whole reply the model is told to give when it cannot read the article. */
+internal const val UNREADABLE_REPLY = "UNREADABLE"
+
+/**
+ * The summary in a model reply, or null when the reply is not one: blank, the
+ * [UNREADABLE_REPLY] marker, or wholly a JSON object or array (the model's way of reporting an error,
+ * such as `{"error": "Unable to access the specified URL..."}`). A summary that only starts
+ * with a bracket, such as `[Name] sent us a tip...`, is kept. A null reply is never stored.
+ */
+internal fun summaryFromReply(raw: String): String? {
+    val text = raw.trim()
+    if (text.isEmpty() || text.trimEnd('.').equals(UNREADABLE_REPLY, ignoreCase = true)) return null
+    val unfenced = text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+    val isJson = (unfenced.startsWith("{") && unfenced.endsWith("}")) || (unfenced.startsWith("[") && unfenced.endsWith("]"))
+    return if (isJson) null else text
+}
+
 @Singleton
 class GeminiClient @Inject constructor(
     private val remoteConfig: FirebaseRemoteConfig,
@@ -42,8 +59,9 @@ class GeminiClient @Inject constructor(
                 }
             )
             val raw = response.text ?: throw GeminiClientException("Gemini returned an empty response")
-            // Clean response - system instructions should guide to return plain text summary
-            ArticleSummaryResult.Success(raw.trim())
+            val summary = summaryFromReply(raw)
+                ?: throw GeminiClientException("Gemini returned no usable summary")
+            ArticleSummaryResult.Success(summary)
         }.getOrElse { throwable ->
             ArticleSummaryResult.Error(
                 message = throwable.message ?: "Failed to fetch article summary",
@@ -55,8 +73,9 @@ class GeminiClient @Inject constructor(
     private fun buildSystemInstruction(): Content = content(role = "system") {
         text(
             """
-            You are an editorial assistant helping organise saved reading lists. All responses must strictly be valid JSON.
-            Never emit explanations or markdown outside of the JSON object.
+            You are an editorial assistant helping organise saved reading lists.
+            Reply with plain text only: no JSON, no markdown, no explanations.
+            If you cannot read the article at the URL, reply with exactly $UNREADABLE_REPLY and nothing else.
             """.trimIndent()
         )
     }
