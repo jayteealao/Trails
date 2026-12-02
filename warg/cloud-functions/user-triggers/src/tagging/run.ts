@@ -429,7 +429,7 @@ export async function runTagging(input: TaggingInput, deps: TaggingDeps): Promis
   let proposal: ProposalSummary | undefined;
   let scores: TagScore[] = [];
   let writes: PlannedWrite[] = [];
-  let isPage: number | undefined;
+  let isPage: number | undefined = undefined;
   let textShrinks = 0;
   const usage = emptyUsage();
 
