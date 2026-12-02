@@ -23,7 +23,7 @@
 
 - **Share and save** — Tap share in any browser or app, and the article is archived instantly with a one-tap undo
 - **Read offline** — Full article text is extracted and stored locally so you can read without a connection
-- **Organize with tags** — Add, remove, and get AI-suggested tags to keep your reading list navigable
+- **Organize with tags** — Add and remove tags; once an article is archived, the server tags it from your own tags and suggests new ones
 - **Find anything fast** — Full-text search across all saved articles, titles, and content in milliseconds
 - **Sync across devices** — Cloud backup via Firebase with background sync, so your library follows you
 - **Material You theming** — Adapts to your wallpaper colors on Android 12+, with full dark mode support
@@ -34,7 +34,7 @@
 
 Trails is an offline-first Android reading app. Save articles from any app's share sheet, and Trails extracts the readable content, stores it locally, and syncs it to Firebase so your library is available across devices. Articles can be tagged, favorited, archived, and searched with full-text indexing.
 
-It uses Google Gemini for AI-powered tag suggestions and syncs to a Firebase backend for cross-device access. The app follows Material 3 design guidelines with adaptive layouts for phones, tablets, and foldables.
+Once an article is archived, the Warg backend tags it from your own tag vocabulary and suggests new tags; the app shows them and syncs your approvals. The app uses Google Gemini only for the short summary of an article, and syncs to a Firebase backend for cross-device access. The app follows Material 3 design guidelines with adaptive layouts for phones, tablets, and foldables.
 
 Built as a personal project by [@jayteealao](https://github.com/jayteealao) to replace fragmented bookmark workflows with a single, fast, offline-capable reading archive.
 
@@ -64,7 +64,7 @@ Download the latest APK from [Releases](../../releases) and install it, or build
 ### Organize your library
 
 - **Actions** — Touch and hold an article for Favourite, Mark read, Archive, Open in browser, Share, Copy link, Regenerate details and Delete. Delete offers **Undo**. TalkBack offers the same actions on each row. Swiping a row still shows its quick actions
-- **Tags** — Tap **Add tag** on an article to manage its tags. Trails can suggest tags using Gemini AI
+- **Tags** — Tap **Add tag** on an article to manage its tags. After the server archives an article, it applies the tags of yours that clearly fit and shows the likely ones as suggestions: tap a suggestion to approve it, or dismiss it. A tag you remove or dismiss is never added back to that article
 - **Favourites** — Star articles you want to revisit
 - **Archive** — Move read articles out of your main list
 - **Search** — Tap the search bar to find articles by title or content. Any typed word matches, "quoted phrases" match exactly, and the best 100 matches come first
@@ -269,7 +269,7 @@ You do not need to create these collections manually — Trails creates them on 
 
 ### 5. Optional: Enable Gemini AI
 
-Trails uses Google Gemini for AI-powered tag suggestions. To enable it:
+Trails uses Google Gemini, through Firebase AI Logic, to write the short summary of an article that has no excerpt. Tagging runs on the Warg backend (`warg/cloud-functions/user-triggers`), not in the app. To enable the summary:
 
 1. In the Firebase console, go to **Build** → **AI** (or visit the [Google AI Studio](https://aistudio.google.com))
 2. Enable the Gemini API for your project
