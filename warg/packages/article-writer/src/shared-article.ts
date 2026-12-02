@@ -663,6 +663,31 @@ export function finalizeSharedArticleArchives(
   return ref.update(patch);
 }
 
+// --- recordDerivedReadabilityInTransaction: a readability archive derived from a stored page, tx.update ---
+
+/** Only the readability entry: a derived archive changes nothing else of the article. */
+export interface DerivedReadabilityPatch {
+  'archives.readability': GatewayArchiveEntry;
+}
+
+export function buildDerivedReadabilityPatch(entry: GatewayArchiveEntry): DerivedReadabilityPatch {
+  return { 'archives.readability': entry };
+}
+
+/**
+ * The readability entry that the readability-derive backfill made from a page
+ * the article already stores. An update, so it fails on a missing article; the
+ * caller reads the article in the same transaction and writes only while it
+ * has no readable entry.
+ */
+export function recordDerivedReadabilityInTransaction(
+  tx: Transaction,
+  ref: DocumentReference,
+  entry: GatewayArchiveEntry
+): Transaction {
+  return tx.update(ref, buildDerivedReadabilityPatch(entry));
+}
+
 // Every patch of the shared article writes only the names of SHARED_ARTICLE_FIELDS.
 type _SharedPatchesUseListedFields = [
   Expect<OnlyFields<CreateSharedArticlePatch, SharedArticleField>>,
@@ -681,4 +706,5 @@ type _SharedPatchesUseListedFields = [
   Expect<OnlyFields<SharedArticleStuckPatch, SharedArticleField>>,
   Expect<OnlyFields<ArchiveUploadJournalPatch, SharedArticleField>>,
   Expect<OnlyFields<ArchiveFinalizePatch, SharedArticleField>>,
+  Expect<OnlyFields<DerivedReadabilityPatch, SharedArticleField>>,
 ];

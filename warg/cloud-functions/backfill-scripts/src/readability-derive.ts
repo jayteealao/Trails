@@ -9,6 +9,7 @@ import { parseHTML } from 'linkedom';
 import { toMarkdown } from '@warg/shared/readability-markdown';
 import { isChallengePage, isProxyErrorPage } from '@warg/shared/render-content';
 import { readabilityGcsPath } from '@warg/user-triggers/dist/shared/tagging/decide.js';
+import { recordDerivedReadabilityInTransaction, type GatewayArchiveEntry } from '@warg/article-writer';
 
 import { sharedArticlesCollection, streamUserArticles } from './articles.js';
 import { assertTargetEnv, getDb, isMain, parseArgs, requireProjectId, type CliArgs } from './firebase.js';
@@ -140,7 +141,7 @@ export function readabilityEntry(
   location: ObjectLocation,
   sizes: { compressed: number; raw: number },
   now: Date
-): Record<string, unknown> {
+): GatewayArchiveEntry {
   return {
     status: 'success',
     gcs_path: `gs://${location.bucket}/${location.path}`,
@@ -238,12 +239,12 @@ async function upload(location: ObjectLocation, gz: Buffer, source: SourceKind):
 }
 
 /** Writes the entry unless the article became readable meanwhile (the live pipeline won the race). */
-async function writeEntry(db: Firestore, sharedId: string, entry: Record<string, unknown>): Promise<'written' | 'already_readable'> {
+async function writeEntry(db: Firestore, sharedId: string, entry: GatewayArchiveEntry): Promise<'written' | 'already_readable'> {
   const ref = sharedArticlesCollection(db).doc(sharedId);
   return db.runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     if (readabilityGcsPath(snapshot.data()) !== undefined) return 'already_readable';
-    tx.update(ref, 'archives.readability', entry);
+    recordDerivedReadabilityInTransaction(tx, ref, entry);
     return 'written';
   });
 }

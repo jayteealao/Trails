@@ -30,6 +30,7 @@ import {
   countSharedArticleSaveInTransaction,
   createSharedArticleInTransaction,
   linkUserArticleInTransaction,
+  recordDerivedReadabilityInTransaction,
   markSharedArticleArchiveStarted,
   markSharedArticleFailed,
   markSharedArticleProcessing,
@@ -128,6 +129,11 @@ const cases: Array<[string, (s: ReturnType<typeof spies>) => unknown, Omit<Call,
   [
     'linkUserArticleInTransaction',
     (s) => linkUserArticleInTransaction(s.tx, s.ref, 'shared01'),
+    { method: 'update', target: 'tx:ref', options: [] },
+  ],
+  [
+    'recordDerivedReadabilityInTransaction',
+    (s) => recordDerivedReadabilityInTransaction(s.tx, s.ref, { status: 'success', gcs_path: 'gs://b/p.md.gz', gcs_bucket: 'b' }),
     { method: 'update', target: 'tx:ref', options: [] },
   ],
   [
