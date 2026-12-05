@@ -224,6 +224,9 @@ class SettingsViewModel @Inject constructor(
     fun performManualSync() {
         // No sync while the local data is being cleared.
         if (unsyncedChangesDialog.value != UnsyncedChangesDialogState.Hidden) return
+        // The tags come down in their own foreground worker, beside the full sync: it reads
+        // only the tag docs, so they arrive in minutes, and closing the app does not stop it.
+        firestoreSyncManager.enqueueTagRestore()
         manualSyncJob = viewModelScope.launch(ioDispatcher) {
             try {
                 firestoreSyncManager.performFullSync()

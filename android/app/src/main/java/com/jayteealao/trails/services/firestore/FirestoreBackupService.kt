@@ -504,12 +504,13 @@ class FirestoreBackupService @Inject constructor(
 
     /**
      * The tag docs of [articleIds] changed after [since] (epoch millis of their `updatedAt`),
-     * read as rows through the tag codec: one range query per article, up to
-     * [RESTORE_TAG_CHUNK_SIZE] at a time. Every article read maps to its changed rows (empty
-     * when none changed). Returns null when no user is signed in or any read failed, so the
-     * caller stores nothing and keeps its cursor.
+     * read as rows through the tag codec: one query per article, up to
+     * [RESTORE_TAG_CHUNK_SIZE] at a time. A null [since] reads every tag doc of the article,
+     * the legacy docs with no `updatedAt` included, which a range query leaves out. Every
+     * article read maps to its rows (empty when none). Returns null when no user is signed in
+     * or any read failed, so the caller stores nothing and keeps its cursor.
      */
-    suspend fun pullChangedTags(articleIds: List<String>, since: Long): Map<String, List<ArticleTags>>? {
+    suspend fun pullChangedTags(articleIds: List<String>, since: Long?): Map<String, List<ArticleTags>>? {
         val user = getCurrentUser() ?: return null
         if (articleIds.isEmpty()) return emptyMap()
         val pulled = mutableMapOf<String, List<ArticleTags>>()
@@ -518,12 +519,11 @@ class FirestoreBackupService @Inject constructor(
                 chunk.map { articleId ->
                     async {
                         try {
-                            val snap = getUserArticlesCollection(user.uid)
+                            val tags = getUserArticlesCollection(user.uid)
                                 .document(articleId)
                                 .collection(TagWire.COLLECTION)
-                                .whereGreaterThan(TagWire.UPDATED_AT, since)
-                                .get()
-                                .await()
+                            val query = if (since == null) tags else tags.whereGreaterThan(TagWire.UPDATED_AT, since)
+                            val snap = query.get().await()
                             articleId to snap.documents.mapNotNull { tagFromFirestore(it.data ?: emptyMap(), articleId) }
                         } catch (e: CancellationException) {
                             throw e
@@ -543,14 +543,15 @@ class FirestoreBackupService @Inject constructor(
     }
 
     /**
-     * The vocabulary entries changed after [since], read through the vocabulary codec.
-     * Returns null when no user is signed in or the read failed.
+     * The vocabulary entries changed after [since], read through the vocabulary codec; a
+     * null [since] reads every entry. Returns null when no user is signed in or the read failed.
      */
-    suspend fun pullChangedVocabulary(since: Long): List<TagVocabularyEntry>? {
+    suspend fun pullChangedVocabulary(since: Long?): List<TagVocabularyEntry>? {
         val user = getCurrentUser() ?: return null
         return try {
-            getUserVocabularyCollection(user.uid)
-                .whereGreaterThan(TagWire.Vocabulary.UPDATED_AT, since)
+            val entries = getUserVocabularyCollection(user.uid)
+            val query = if (since == null) entries else entries.whereGreaterThan(TagWire.Vocabulary.UPDATED_AT, since)
+            query
                 .get()
                 .await()
                 .documents

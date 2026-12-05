@@ -84,12 +84,15 @@ class FirestoreSyncWorker @AssistedInject constructor(
 
     /**
      * Pulls the tags and suggestions the backend wrote for recent articles, so they reach the
-     * phone within one periodic run, without a full sync. Its failure is logged and never
-     * changes the result of the run, which stays the push result.
+     * phone within one periodic run, without a full sync. While no full tag restore has
+     * completed on this phone (a new install, an upgrade, cleared data) it also starts one,
+     * for the tags of older articles. Its failure is logged and never changes the result of
+     * the run, which stays the push result.
      */
     private suspend fun pullTagChanges() {
         try {
             firestoreSyncManager.pullTagChanges()
+            if (firestoreSyncManager.needsFullTagRestore()) firestoreSyncManager.enqueueTagRestore()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

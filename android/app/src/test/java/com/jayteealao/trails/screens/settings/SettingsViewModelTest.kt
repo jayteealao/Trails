@@ -94,6 +94,7 @@ class SettingsViewModelTest {
         every { syncManager.lastSyncTime } returns MutableStateFlow(0L)
         every { syncManager.syncStatus } returns syncStatus
         every { syncManager.lastError } returns MutableStateFlow<String?>(null)
+        every { syncManager.enqueueTagRestore() } returns Unit
         authRepository = mockk(relaxed = true)
         every { authRepository.getCurrentUser() } returns user
         reset = mockk()

@@ -422,6 +422,10 @@ interface ArticleDao {
     @Query("SELECT itemId FROM article WHERE deleted_at IS NULL AND timeAdded > :since ORDER BY timeAdded DESC LIMIT :limit")
     suspend fun getRecentLiveArticleIds(since: Long, limit: Int): List<String>
 
+    /** Every live article, newest first: the articles a full tag restore reads. */
+    @Query("SELECT itemId FROM article WHERE deleted_at IS NULL ORDER BY timeAdded DESC")
+    suspend fun getLiveArticleIds(): List<String>
+
     /**
      * Rows whose current version Firestore has not confirmed: unsent edits, unsent
      * deletes and rows skipped after MAX_SYNC_FAILURES. Restore and push stamp the
