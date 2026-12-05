@@ -459,7 +459,7 @@ class FirestoreBackupServiceTest {
     fun `restoreAllArticlesPaginated calls onPage per page not once with full list`() = runTest {
         stubCountQuery(60L)
         val orderedQuery = mockk<Query>()
-        every { articlesCollection.orderBy("timeAdded") } returns orderedQuery
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
 
         val page1Docs = makePageDocs("p1", 50)
         val page1Query = mockk<Query>()
@@ -490,6 +490,69 @@ class FirestoreBackupServiceTest {
     }
 
     /**
+     * A resumed restore starts the first page at the saved time, newest first; later pages
+     * continue after the last document, without the start position.
+     */
+    @Test
+    fun `restoreAllArticlesPaginated starts the first page only at the saved position`() = runTest {
+        stubCountQuery(60L)
+        val orderedQuery = mockk<Query>()
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
+
+        val page1Docs = makePageDocs("p1", 50)
+        val startQuery = mockk<Query>()
+        val page1Query = mockk<Query>()
+        val page1 = mockk<QuerySnapshot>()
+        every { orderedQuery.startAt(1_700_000_000L) } returns startQuery
+        every { startQuery.limit(50L) } returns page1Query
+        every { page1.documents } returns page1Docs
+        every { page1Query.get() } returns Tasks.forResult(page1)
+
+        val page2AfterQuery = mockk<Query>()
+        val page2LimitedQuery = mockk<Query>()
+        val page2 = mockk<QuerySnapshot>()
+        every { orderedQuery.startAfter(page1Docs.last()) } returns page2AfterQuery
+        every { page2AfterQuery.limit(50L) } returns page2LimitedQuery
+        every { page2.documents } returns makePageDocs("p2", 10)
+        every { page2LimitedQuery.get() } returns Tasks.forResult(page2)
+
+        val pagesReceived = mutableListOf<List<Article>>()
+        val result = service.restoreAllArticlesPaginated(
+            startAtTimeAdded = 1_700_000_000L,
+            onPage = { page -> pagesReceived.add(page) }
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals(listOf(50, 10), pagesReceived.map { it.size })
+        verify(exactly = 1) { orderedQuery.startAt(1_700_000_000L) }
+        verify(exactly = 0) { orderedQuery.limit(50L) }
+    }
+
+    /**
+     * The text reads of a page run in chunks at once; the page reaches onPage in the order
+     * the query returned it, across chunk boundaries.
+     */
+    @Test
+    fun `restoreAllArticlesPaginated keeps the page order across rehydration chunks`() = runTest {
+        stubCountQuery(25L)
+        val orderedQuery = mockk<Query>()
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
+
+        val docs = makePageDocs("p", 25)
+        val pageQuery = mockk<Query>()
+        val page = mockk<QuerySnapshot>()
+        every { orderedQuery.limit(50L) } returns pageQuery
+        every { page.documents } returns docs
+        every { pageQuery.get() } returns Tasks.forResult(page)
+
+        val pagesReceived = mutableListOf<List<Article>>()
+        val result = service.restoreAllArticlesPaginated(onPage = { pagesReceived.add(it) })
+
+        assertTrue(result.isSuccess)
+        assertEquals((1..25).map { "p_$it" }, pagesReceived.single().map { it.itemId })
+    }
+
+    /**
      * A2 — Zero articles: count returns 0, first page is empty → onPage never called;
      * return is Result.success(Unit).
      */
@@ -497,7 +560,7 @@ class FirestoreBackupServiceTest {
     fun `restoreAllArticlesPaginated zero articles never calls onPage`() = runTest {
         stubCountQuery(0L)
         val orderedQuery = mockk<Query>()
-        every { articlesCollection.orderBy("timeAdded") } returns orderedQuery
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
 
         val emptySnapshot = mockk<QuerySnapshot>()
         val emptyQuery = mockk<Query>()
@@ -522,7 +585,7 @@ class FirestoreBackupServiceTest {
     fun `restoreAllArticlesPaginated single page calls onPage once`() = runTest {
         stubCountQuery(30L)
         val orderedQuery = mockk<Query>()
-        every { articlesCollection.orderBy("timeAdded") } returns orderedQuery
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
 
         val page1Docs = makePageDocs("s", 30)
         val page1Query = mockk<Query>()
@@ -550,7 +613,7 @@ class FirestoreBackupServiceTest {
     fun `restoreAllArticlesPaginated onPage failure stops paging and returns failure`() = runTest {
         stubCountQuery(100L)
         val orderedQuery = mockk<Query>()
-        every { articlesCollection.orderBy("timeAdded") } returns orderedQuery
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
 
         // Page 1: full 50 docs.
         val page1Docs = makePageDocs("f", 50)
@@ -584,7 +647,7 @@ class FirestoreBackupServiceTest {
     fun `restoreAllArticlesPaginated rehydrates large text from subcollection`() = runTest {
         stubCountQuery(1L)
         val orderedQuery = mockk<Query>()
-        every { articlesCollection.orderBy("timeAdded") } returns orderedQuery
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
 
         // One-article page with text == null (stored in subcollection).
         val docWithNullText = mockk<DocumentSnapshot>().also {
@@ -625,7 +688,7 @@ class FirestoreBackupServiceTest {
     fun `restoreAllArticlesPaginated inline text not fetched from subcollection`() = runTest {
         stubCountQuery(1L)
         val orderedQuery = mockk<Query>()
-        every { articlesCollection.orderBy("timeAdded") } returns orderedQuery
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
 
         val docWithText = mockk<DocumentSnapshot>().also {
             stubNoDeletionKeys(it)
@@ -657,7 +720,7 @@ class FirestoreBackupServiceTest {
     fun `restoreAllArticlesPaginated missing subcollection text is null`() = runTest {
         stubCountQuery(1L)
         val orderedQuery = mockk<Query>()
-        every { articlesCollection.orderBy("timeAdded") } returns orderedQuery
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
 
         val docWithNullText = mockk<DocumentSnapshot>().also {
             stubNoDeletionKeys(it)

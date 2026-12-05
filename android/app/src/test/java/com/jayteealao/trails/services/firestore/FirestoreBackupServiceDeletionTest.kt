@@ -115,7 +115,7 @@ class FirestoreBackupServiceDeletionTest {
         val ordered = mockk<Query>()
         val limited = mockk<Query>()
         val page = mockk<QuerySnapshot>()
-        every { articlesCollection.orderBy("timeAdded") } returns ordered
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns ordered
         every { ordered.limit(50L) } returns limited
         every { limited.get() } returns Tasks.forResult(page)
         every { page.documents } returns docs.toList()
