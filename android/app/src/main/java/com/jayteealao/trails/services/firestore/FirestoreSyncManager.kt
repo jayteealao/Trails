@@ -161,6 +161,19 @@ class FirestoreSyncManager @Inject constructor(
          */
         internal const val CURSOR_TAGS_FULL = "tags_full"
 
+        /**
+         * The `timeAdded` of the oldest article of the last page a library restore stored
+         * whole, while that restore has not completed. A restore that stopped resumes there.
+         */
+        internal const val CURSOR_RESTORE_POSITION = "restore_position"
+
+        /**
+         * Set when a library restore read every page with no failed article, or when the phone
+         * already holds as many articles as the backend. While it is missing the worker starts
+         * a restore.
+         */
+        internal const val CURSOR_LIBRARY_COMPLETE = "library_complete"
+
         /** Articles per page of a full tag restore: one merge transaction each. */
         internal const val TAG_RESTORE_PAGE_SIZE = 200
 
@@ -1002,10 +1015,19 @@ class FirestoreSyncManager @Inject constructor(
      * A failed restore interrupts the run and sets [syncStatus] to an error; remote
      * articles that fail to apply are counted as failed. Each page is written only while
      * [uid] is still the signed-in owner and no wipe waits ([checkStillOwnedBy]).
+     *
+     * Pages come newest first. Until a restore has completed ([CURSOR_LIBRARY_COMPLETE]), the
+     * run starts from [CURSOR_RESTORE_POSITION] and moves it down after each page stored with
+     * no failed article, so a restore that stopped resumes where it was. A run that reads every
+     * page with no failed article sets the marker and drops the position.
      */
     private suspend fun restoreRemoteArticles(uid: String): SyncRunResult {
         var failedApplies = 0
+        val completedBefore = articleDao.getCursor(CURSOR_LIBRARY_COMPLETE) != null
+        val resumeFrom = if (completedBefore) null else articleDao.getCursor(CURSOR_RESTORE_POSITION)
+        if (resumeFrom != null) Timber.d("restore resume from=$resumeFrom")
         val restoreError = firestoreBackupService.restoreAllArticlesPaginated(
+            startAtTimeAdded = resumeFrom,
             onProgress = { current, total ->
                 _syncStatus.value = SyncStatus.Syncing
                 Timber.d("Restoring $current / $total articles")
@@ -1013,8 +1035,18 @@ class FirestoreSyncManager @Inject constructor(
             onPage = { pageArticles ->
                 checkStillOwnedBy(uid)
                 failedApplies += applyRemoteArticles(pageArticles)
+                // Move the position only while every page so far stored whole: past a failed
+                // article, a resume must read it again.
+                val oldest = pageArticles.minOfOrNull { it.timeAdded }
+                if (!completedBefore && failedApplies == 0 && oldest != null) {
+                    articleDao.setCursor(SyncCursor(CURSOR_RESTORE_POSITION, oldest))
+                }
             }
         ).exceptionOrNull()
+        if (restoreError == null && failedApplies == 0 && !completedBefore) {
+            articleDao.setCursor(SyncCursor(CURSOR_LIBRARY_COMPLETE, System.currentTimeMillis()))
+            articleDao.deleteCursor(CURSOR_RESTORE_POSITION)
+        }
         if (restoreError != null) {
             Timber.e(restoreError, "Failed to restore remote articles")
             reportRunFailure(restoreError)
