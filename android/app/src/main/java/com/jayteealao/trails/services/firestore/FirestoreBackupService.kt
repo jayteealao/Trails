@@ -406,10 +406,17 @@ class FirestoreBackupService @Inject constructor(
                         // overwritten by a later heal write.
                         commitDeletionHeals(heals)
 
-                        // Rehydrate large text from subcollection (parity with restoreArticle).
-                        val hydratedArticles = articles.map { article ->
-                            val articleRef = getUserArticlesCollection(user.uid).document(article.itemId)
-                            rehydrateLargeText(article, articleRef)
+                        // Rehydrate large text from subcollection (parity with restoreArticle),
+                        // up to RESTORE_TAG_CHUNK_SIZE reads at once; the page keeps its order.
+                        val hydratedArticles = articles.chunked(RESTORE_TAG_CHUNK_SIZE).flatMap { chunk ->
+                            coroutineScope {
+                                chunk.map { article ->
+                                    async {
+                                        val articleRef = getUserArticlesCollection(user.uid).document(article.itemId)
+                                        rehydrateLargeText(article, articleRef)
+                                    }
+                                }.awaitAll()
+                            }
                         }
 
                         fetchedCount += hydratedArticles.size
