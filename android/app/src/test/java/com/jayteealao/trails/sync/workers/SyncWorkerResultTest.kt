@@ -21,6 +21,7 @@ import com.jayteealao.trails.services.firestore.FirestoreSyncManager
 import com.jayteealao.trails.services.firestore.SyncRunResult
 import com.jayteealao.trails.services.firestore.SyncTimeoutException
 import com.jayteealao.trails.services.firestore.TagPullResult
+import com.jayteealao.trails.services.firestore.TagRestoreResult
 import com.jayteealao.trails.services.firestore.isTransientSyncFailure
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -68,6 +69,17 @@ class SyncWorkerResultTest {
         syncManager = mockk()
         // Each signed-in sync run pulls the backend's tag changes after its push.
         coEvery { syncManager.pullTagChanges() } returns TagPullResult(completed = true)
+        // A full tag restore has completed unless a test says otherwise.
+        coEvery { syncManager.needsFullTagRestore() } returns false
+        every { syncManager.enqueueTagRestore() } returns Unit
+    }
+
+    private suspend fun runTagRestoreWorker(runAttemptCount: Int = 0): ListenableWorker.Result {
+        val worker = TestListenableWorkerBuilder<TagRestoreWorker>(context)
+            .setRunAttemptCount(runAttemptCount)
+            .build()
+        worker.firestoreSyncManager = syncManager
+        return worker.doWork()
     }
 
     private suspend fun runSyncWorker(): ListenableWorker.Result {
@@ -101,6 +113,32 @@ class SyncWorkerResultTest {
 
         assertEquals(ListenableWorker.Result.success(), runSyncWorker())
         coVerify(exactly = 1) { syncManager.pullTagChanges() }
+    }
+
+    @Test
+    fun syncWorker_startsAFullTagRestoreOnlyUntilOneCompleted() = runTest {
+        coEvery { syncManager.pushLocalChanges() } returns SyncRunResult(pushed = 0, failed = 0)
+
+        coEvery { syncManager.needsFullTagRestore() } returns true
+        runSyncWorker()
+        coVerify(exactly = 1) { syncManager.enqueueTagRestore() }
+
+        coEvery { syncManager.needsFullTagRestore() } returns false
+        runSyncWorker()
+        coVerify(exactly = 1) { syncManager.enqueueTagRestore() }
+    }
+
+    @Test
+    fun tagRestoreWorker_succeedsWhenComplete_retriesOtherwise_andGivesUpOnItsLastAttempt() = runTest {
+        coEvery { syncManager.restoreAllTags(any()) } returns TagRestoreResult(articles = 3, pulled = 5, taken = 5, completed = true)
+        assertEquals(ListenableWorker.Result.success(), runTagRestoreWorker())
+
+        coEvery { syncManager.restoreAllTags(any()) } returns TagRestoreResult(articles = 1)
+        assertEquals(ListenableWorker.Result.retry(), runTagRestoreWorker())
+        assertEquals(ListenableWorker.Result.failure(), runTagRestoreWorker(runAttemptCount = TagRestoreWorker.MAX_ATTEMPTS - 1))
+
+        coEvery { syncManager.restoreAllTags(any()) } throws IllegalStateException("boom")
+        assertEquals(ListenableWorker.Result.retry(), runTagRestoreWorker())
     }
 
     @Test
@@ -156,6 +194,7 @@ class SyncWorkerResultTest {
         val specs = mapOf(
             "sync" to FirestoreSyncWorker.startUpSyncWork().workSpec,
             "restore" to FirestoreRestoreWorker.startUpRestoreWork().workSpec,
+            "tag restore" to TagRestoreWorker.request().workSpec,
             "periodic" to realManager.periodicSyncRequest().workSpec,
         )
         for ((name, spec) in specs) {

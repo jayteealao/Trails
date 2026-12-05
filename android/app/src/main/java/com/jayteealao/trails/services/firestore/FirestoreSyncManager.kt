@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
@@ -21,6 +22,7 @@ import com.jayteealao.trails.data.local.database.TagRow
 import com.jayteealao.trails.data.local.database.TagVocabularyEntry
 import com.jayteealao.trails.network.ArticleTags
 import com.jayteealao.trails.sync.workers.FirestoreSyncWorker
+import com.jayteealao.trails.sync.workers.TagRestoreWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +66,18 @@ data class TagPullResult(
     val tombstones: Int = 0,
     val keptLocalRemoval: Int = 0,
     val cursorMs: Long = 0,
+    val completed: Boolean = false,
+)
+
+/**
+ * What one full tag restore did: the live articles it read ([articles]), the remote tag rows
+ * read ([pulled]) and the rows stored ([taken]). [completed] is true only when every page was
+ * read and stored; then the restore is not run again until the local data is cleared.
+ */
+data class TagRestoreResult(
+    val articles: Int = 0,
+    val pulled: Int = 0,
+    val taken: Int = 0,
     val completed: Boolean = false,
 )
 
@@ -140,6 +154,21 @@ class FirestoreSyncManager @Inject constructor(
         internal const val CURSOR_TAGS = "tags"
         internal const val CURSOR_VOCABULARY = "vocabulary"
 
+        /**
+         * Set when a full tag restore completed, to the time it started. While it is missing
+         * (a new install, an upgrade from a version without it, cleared data) the worker
+         * starts one.
+         */
+        internal const val CURSOR_TAGS_FULL = "tags_full"
+
+        /** Articles per page of a full tag restore: one merge transaction each. */
+        internal const val TAG_RESTORE_PAGE_SIZE = 200
+
+        /** Upper bound for the tag reads of one page of a full tag restore. */
+        internal const val TAG_RESTORE_PAGE_TIMEOUT_MS = 120_000L
+
+        private const val TAG_RESTORE_WORK_NAME = "TagRestore"
+
         /** Most vocabulary entries one push sends (one batch). */
         private const val VOCABULARY_PUSH_LIMIT = 400
     }
@@ -148,6 +177,13 @@ class FirestoreSyncManager @Inject constructor(
     // while the workers run, and overlapping runs would strike an article twice for one
     // failure; a wipe must never interleave with a run that writes the old library back.
     private val syncGate = Mutex()
+
+    // Held while a full tag restore stores a page. The restore does not take the sync gate,
+    // so a full sync holding it for a whole library does not hold the restore back: each page
+    // is one Room transaction through mergeRemoteTag, which gives the same rows in any order
+    // against a push, a pull or a restore. Only a wipe must exclude it, so runExclusive takes
+    // both gates, always the sync gate first.
+    private val tagRestoreGate = Mutex()
 
     // Wipes waiting for, or holding, the gate. A restore stops at its next page while one
     // waits, so the wipe does not wait for a whole library to download.
@@ -161,7 +197,7 @@ class FirestoreSyncManager @Inject constructor(
     suspend fun <T> runExclusive(block: suspend () -> T): T {
         pendingWipes.incrementAndGet()
         try {
-            return syncGate.withLock { block() }
+            return syncGate.withLock { tagRestoreGate.withLock { block() } }
         } finally {
             pendingWipes.decrementAndGet()
         }
@@ -1148,6 +1184,101 @@ class FirestoreSyncManager @Inject constructor(
         } catch (e: SyncAbortedException) {
             Timber.w(e, "tag_pull stopped")
             return TagPullResult()
+        }
+    }
+
+    /** Whether no full tag restore has completed on this phone since its data was last cleared. */
+    suspend fun needsFullTagRestore(): Boolean = articleDao.getCursor(CURSOR_TAGS_FULL) == null
+
+    /**
+     * Start a full tag restore ([TagRestoreWorker]) unless one is queued or running already.
+     * The worker runs in the foreground, so it finishes when the app is closed.
+     */
+    fun enqueueTagRestore() {
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            TAG_RESTORE_WORK_NAME,
+            ExistingWorkPolicy.KEEP,
+            TagRestoreWorker.request(),
+        )
+    }
+
+    /**
+     * Read every tag doc of every live local article, and the whole vocabulary, and merge
+     * them in, so the tags the backend wrote before the incremental pull's window (a backfill,
+     * an upgrade, a reinstall) reach the phone. It reads only the tag subcollections, never
+     * the article text.
+     *
+     * It reads [TAG_RESTORE_PAGE_SIZE] articles at a time. Each page is merged by
+     * [mergeRemoteTag] in one transaction ([ArticleDao.mergeRemoteTagRows]), so a removal or an
+     * unsent change made on this phone wins, nothing is deleted, and no row is marked for a
+     * push. It runs beside a push or a full sync, not behind it: only its own gate is held,
+     * while a page is stored, so a wipe waits at most one page, and the owner and a waiting
+     * wipe are checked before each page is stored. A cursor moved by a pull meanwhile can
+     * step back to a value the restore read, which only makes the next pull read a little
+     * more. [onProgress]
+     * gets (articles read, articles in all) after each page.
+     *
+     * When every page is stored it moves the tag and vocabulary cursors forward to the newest
+     * `updatedAt` read and sets [CURSOR_TAGS_FULL]. A failed or timed-out read stops it with
+     * the pages before it kept and the marker unset, so the next run starts again (merging a
+     * row twice gives the same result).
+     */
+    suspend fun restoreAllTags(onProgress: suspend (done: Int, total: Int) -> Unit = { _, _ -> }): TagRestoreResult {
+        val user = auth.currentUser ?: return TagRestoreResult()
+        if (!localDataOwner.isOwnedBy(user.uid)) {
+            Timber.w("tag_restore skipped: signed-in user does not own the local data")
+            return TagRestoreResult()
+        }
+        val startedAt = System.currentTimeMillis()
+        val articleIds = articleDao.getLiveArticleIds()
+        var read = 0
+        var pulled = 0
+        var taken = 0
+        var newestTag = 0L
+        try {
+            for (page in articleIds.chunked(TAG_RESTORE_PAGE_SIZE)) {
+                val remoteTags = withTimeoutOrNull(TAG_RESTORE_PAGE_TIMEOUT_MS) {
+                    firestoreBackupService.pullChangedTags(page, since = null)
+                }
+                if (remoteTags == null) {
+                    Timber.w("tag_restore stopped: a read failed or timed out after %d of %d articles", read, articleIds.size)
+                    return TagRestoreResult(read, pulled, taken)
+                }
+                val rows = remoteTags.values.flatten()
+                tagRestoreGate.withLock {
+                    checkStillOwnedBy(user.uid)
+                    taken += articleDao.mergeRemoteTagRows(remoteTags.keys.toList(), rows, ::mergeRemoteTag).size
+                }
+                read += page.size
+                pulled += rows.size
+                newestTag = maxOf(newestTag, rows.maxOfOrNull { it.updatedAt } ?: 0L)
+                onProgress(read, articleIds.size)
+            }
+
+            val vocabulary = withTimeoutOrNull(TAG_PULL_TIMEOUT_MS) {
+                firestoreBackupService.pullChangedVocabulary(since = null)
+            }
+            if (vocabulary == null) {
+                Timber.w("tag_restore stopped: the vocabulary read failed or timed out")
+                return TagRestoreResult(read, pulled, taken)
+            }
+            tagRestoreGate.withLock {
+                checkStillOwnedBy(user.uid)
+                if (vocabulary.isNotEmpty()) {
+                    articleDao.mergeRemoteVocabularyEntries(vocabulary, ::mergeRemoteVocabulary)
+                }
+                val tagCursor = articleDao.getCursor(CURSOR_TAGS) ?: 0L
+                if (newestTag > tagCursor) articleDao.setCursor(SyncCursor(CURSOR_TAGS, newestTag))
+                val vocabularyCursor = articleDao.getCursor(CURSOR_VOCABULARY) ?: 0L
+                val newestEntry = vocabulary.maxOfOrNull { it.updatedAt } ?: 0L
+                if (newestEntry > vocabularyCursor) articleDao.setCursor(SyncCursor(CURSOR_VOCABULARY, newestEntry))
+                articleDao.setCursor(SyncCursor(CURSOR_TAGS_FULL, startedAt))
+            }
+            Timber.d("tag_restore articles=%d pulled=%d taken=%d", read, pulled, taken)
+            return TagRestoreResult(read, pulled, taken, completed = true)
+        } catch (e: SyncAbortedException) {
+            Timber.w(e, "tag_restore stopped")
+            return TagRestoreResult(read, pulled, taken)
         }
     }
 

@@ -425,4 +425,104 @@ class TagSyncRoundTripTest {
         assertTrue(taken.isEmpty())
         assertEquals(TagRow.REMOVED, dao.getTagRow("a1", "ferns")?.state)
     }
+
+    // ---- Full tag restore ----------------------------------------------------
+
+    private val oldArticle = Article(
+        itemId = "old",
+        title = "Article old",
+        url = "https://example.com/old",
+        timeAdded = now - 90L * 24 * 60 * 60 * 1000,
+        timeUpdated = now - 90L * 24 * 60 * 60 * 1000,
+    )
+
+    private fun oldTagPath(tag: String) = "users/u1/articles/old/tags/${TagWire.docId("old", tag)}"
+
+    /** An article saved 90 days ago, backed up, whose tags the backfill wrote yesterday. */
+    private suspend fun seedOldArticleWithBackfilledTags() {
+        dao.upsertArticles(listOf(oldArticle))
+        dao.recordPushResults(mapOf("old" to oldArticle.timeUpdated), emptyList())
+        fake.docs[oldTagPath("garden")] = mapOf(
+            "itemId" to "old", "tag" to "garden", "state" to TagRow.APPLIED, "origin" to TagRow.AUTO,
+            "probability" to 0.8, "updatedAt" to now - 3_000,
+        )
+        fake.docs[oldTagPath("ferns")] = mapOf(
+            "itemId" to "old", "tag" to "ferns", "state" to TagRow.SUGGESTED, "origin" to TagRow.AUTO,
+            "probability" to 0.55, "updatedAt" to now - 2_000,
+        )
+        // A tag saved before tag docs carried a state, an origin or a time.
+        fake.docs[oldTagPath("reading")] = mapOf("itemId" to "old", "tag" to "reading")
+        fake.docs[vocabularyPath("garden")] = mapOf(
+            "name" to "garden", "state" to TagRow.APPROVED, "origin" to TagRow.AUTO,
+            "createdAt" to now - 9_000, "updatedAt" to now - 4_000,
+        )
+    }
+
+    @Test
+    fun fullTagRestore_bringsTheTagsOfOldArticles_thatTheIncrementalPullNeverReads() = runTest {
+        seedOldArticleWithBackfilledTags()
+        assertTrue(manager.needsFullTagRestore())
+
+        // The article is outside the pull's 7-day window, so the pull leaves its tags behind.
+        manager.pullTagChanges()
+        assertNull(dao.getTagRow("old", "garden"))
+
+        val restore = manager.restoreAllTags()
+
+        assertTrue(restore.completed)
+        assertEquals(1, restore.articles)
+        assertEquals(3, restore.pulled)
+        assertEquals(3, restore.taken)
+        assertEquals(
+            ArticleTags("old", "garden", TagRow.APPLIED, TagRow.AUTO, 0.8, now - 3_000),
+            dao.getTagRow("old", "garden"),
+        )
+        assertEquals(TagRow.SUGGESTED, dao.getTagRow("old", "ferns")!!.state)
+        // The legacy doc, which a range query on updatedAt leaves out, is read as applied and manual.
+        assertEquals(ArticleTags("old", "reading", TagRow.APPLIED, TagRow.MANUAL, null, 0L), dao.getTagRow("old", "reading"))
+        assertEquals(TagRow.APPROVED, dao.getVocabularyEntry("garden")!!.state)
+        // Nothing is marked for a push, and the article is not touched.
+        assertFalse(dao.getTagRow("old", "garden")!!.pendingPush)
+        assertEquals(oldArticle.timeUpdated, dao.getArticleById("old")!!.timeUpdated)
+        assertEquals(now - 2_000, dao.getCursor(FirestoreSyncManager.CURSOR_TAGS))
+        assertEquals(now - 4_000, dao.getCursor(FirestoreSyncManager.CURSOR_VOCABULARY))
+        assertFalse(manager.needsFullTagRestore())
+    }
+
+    @Test
+    fun fullTagRestore_keepsALocalDismissalAndAnUnsentChange() = runTest {
+        seedOldArticleWithBackfilledTags()
+        dao.upsertTagRows(
+            listOf(
+                // Dismissed on this phone and sent.
+                ArticleTags("old", "ferns", TagRow.REMOVED, TagRow.AUTO, 0.55, now - 2_500),
+                // Removed on this phone, not sent yet.
+                ArticleTags("old", "garden", TagRow.REMOVED, TagRow.AUTO, 0.8, now - 3_500, pendingPush = true),
+            )
+        )
+
+        assertTrue(manager.restoreAllTags().completed)
+
+        assertEquals(TagRow.REMOVED, dao.getTagRow("old", "ferns")!!.state)
+        assertEquals(TagRow.REMOVED, dao.getTagRow("old", "garden")!!.state)
+        assertTrue(dao.getTagRow("old", "garden")!!.pendingPush)
+        assertEquals(TagRow.APPLIED, dao.getTagRow("old", "reading")!!.state)
+    }
+
+    @Test
+    fun fullTagRestore_thatFailsARead_staysNeeded_andTheNextRunFinishes() = runTest {
+        seedOldArticleWithBackfilledTags()
+        fake.failingReads += "users/u1/articles/old/tags"
+
+        val failed = manager.restoreAllTags()
+
+        assertFalse(failed.completed)
+        assertNull(dao.getTagRow("old", "garden"))
+        assertTrue(manager.needsFullTagRestore())
+
+        fake.failingReads.clear()
+        assertTrue(manager.restoreAllTags().completed)
+        assertEquals(TagRow.APPLIED, dao.getTagRow("old", "garden")!!.state)
+        assertFalse(manager.needsFullTagRestore())
+    }
 }
