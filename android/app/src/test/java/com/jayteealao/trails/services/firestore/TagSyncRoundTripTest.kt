@@ -154,7 +154,7 @@ class TagSyncRoundTripTest {
             dao.getTagRow("a1", "ferns"),
         )
         coVerify(exactly = 0) { service.getUserMetaSnapshot() }
-        coVerify(exactly = 0) { service.restoreAllArticlesPaginated(any(), any()) }
+        coVerify(exactly = 0) { service.restoreAllArticlesPaginated(any(), any(), any()) }
         assertEquals(article.timeUpdated, dao.getArticleById("a1")!!.timeUpdated)
         assertEquals(article.timeUpdated, dao.getSyncState("a1")!!.backedUpAt)
         assertEquals(now - 1_000, dao.getCursor(FirestoreSyncManager.CURSOR_TAGS))
