@@ -37,7 +37,6 @@ import com.jayteealao.trails.network.ArticleData
 import com.jayteealao.trails.network.ArticleTags
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
 import com.jayteealao.trails.sync.workers.ArticleSummaryScheduler
-import com.jayteealao.trails.sync.workers.FirestoreRestoreWorker
 import com.jayteealao.trails.sync.workers.FirestoreSyncWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -435,13 +434,7 @@ class ArticleRepositoryImpl @Inject constructor(
      * Useful when user signs in on a new device
      */
     override fun restoreFromFirestore() {
-        WorkManager.getInstance(context)
-            .beginUniqueWork(
-                "FirestoreRestoreWork",
-                ExistingWorkPolicy.KEEP,
-                FirestoreRestoreWorker.startUpRestoreWork()
-            )
-            .enqueue()
+        firestoreSyncManager.enqueueLibraryRestore()
     }
 
     /** Serialises the read and the write of [offerArticleText], so two offers cannot interleave. */
