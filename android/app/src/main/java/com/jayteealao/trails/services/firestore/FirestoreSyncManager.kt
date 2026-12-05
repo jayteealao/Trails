@@ -21,6 +21,7 @@ import com.jayteealao.trails.data.local.database.SyncCursor
 import com.jayteealao.trails.data.local.database.TagRow
 import com.jayteealao.trails.data.local.database.TagVocabularyEntry
 import com.jayteealao.trails.network.ArticleTags
+import com.jayteealao.trails.sync.workers.FirestoreRestoreWorker
 import com.jayteealao.trails.sync.workers.FirestoreSyncWorker
 import com.jayteealao.trails.sync.workers.TagRestoreWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -181,6 +182,9 @@ class FirestoreSyncManager @Inject constructor(
         internal const val TAG_RESTORE_PAGE_TIMEOUT_MS = 120_000L
 
         private const val TAG_RESTORE_WORK_NAME = "TagRestore"
+
+        /** The unique work name of a library restore, shared with a manual restore. */
+        private const val LIBRARY_RESTORE_WORK_NAME = "FirestoreRestoreWork"
 
         /** Most vocabulary entries one push sends (one batch). */
         private const val VOCABULARY_PUSH_LIMIT = 400
@@ -1231,6 +1235,37 @@ class FirestoreSyncManager @Inject constructor(
             TAG_RESTORE_WORK_NAME,
             ExistingWorkPolicy.KEEP,
             TagRestoreWorker.request(),
+        )
+    }
+
+    /**
+     * Whether this phone still lacks part of the library. True while no restore has completed
+     * ([CURSOR_LIBRARY_COMPLETE]) and the phone holds fewer article rows than the backend holds
+     * documents; both counts include deleted articles. A phone that holds as many is marked
+     * complete, so an existing install is never restored again. A failed count read answers
+     * false: the next periodic run asks again.
+     */
+    suspend fun needsLibraryRestore(): Boolean {
+        if (articleDao.getCursor(CURSOR_LIBRARY_COMPLETE) != null) return false
+        val remote = firestoreBackupService.getRemoteArticleCount().getOrNull() ?: return false
+        val local = articleDao.countAllArticleRows()
+        if (local >= remote) {
+            articleDao.setCursor(SyncCursor(CURSOR_LIBRARY_COMPLETE, System.currentTimeMillis()))
+            return false
+        }
+        Timber.d("library restore needed: local=%d remote=%d", local, remote)
+        return true
+    }
+
+    /**
+     * Start a library restore ([FirestoreRestoreWorker]) unless one is queued or running
+     * already. It resumes from [CURSOR_RESTORE_POSITION] while the restore has not completed.
+     */
+    fun enqueueLibraryRestore() {
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            LIBRARY_RESTORE_WORK_NAME,
+            ExistingWorkPolicy.KEEP,
+            FirestoreRestoreWorker.startUpRestoreWork(),
         )
     }
 
