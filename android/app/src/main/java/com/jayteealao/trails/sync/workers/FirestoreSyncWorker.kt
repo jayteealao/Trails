@@ -64,6 +64,7 @@ class FirestoreSyncWorker @AssistedInject constructor(
             if (result.status != SyncRunStatus.NO_USER) {
                 applyMissingWargMetadata()
                 pullTagChanges()
+                startLibraryRestoreIfNeeded()
             }
 
             setProgress(workDataOf(PROGRESS to 100))
@@ -97,6 +98,21 @@ class FirestoreSyncWorker @AssistedInject constructor(
             throw e
         } catch (e: Exception) {
             Timber.w(e, "tag_pull failed")
+        }
+    }
+
+    /**
+     * While the phone still lacks part of the library (a restore stopped on a new phone),
+     * starts a restore, which resumes from where the last one got to. Its failure is logged
+     * and never changes the result of the run.
+     */
+    private suspend fun startLibraryRestoreIfNeeded() {
+        try {
+            if (firestoreSyncManager.needsLibraryRestore()) firestoreSyncManager.enqueueLibraryRestore()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "library restore check failed")
         }
     }
 
