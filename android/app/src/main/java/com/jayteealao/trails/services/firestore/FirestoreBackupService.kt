@@ -5,6 +5,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.WriteBatch
 import com.jayteealao.trails.data.local.database.Article
@@ -331,6 +332,12 @@ class FirestoreBackupService @Inject constructor(
     /**
      * Restore all articles with pagination and a per-page callback.
      *
+     * Pages run newest first (`timeAdded` descending), so Home fills from the top and a
+     * restore that stops leaves the newest articles on the phone. With [startAtTimeAdded]
+     * the first page starts at that saved time, inclusive: articles saved at that same
+     * time are read again, which the idempotent upsert absorbs. Later pages continue
+     * after the last document of the page before.
+     *
      * Each page of [RESTORE_PAGE_LIMIT] articles is delivered to [onPage] as it
      * arrives; no page is retained after [onPage] returns. Memory is bounded by
      * one page at a time regardless of library size.
@@ -351,6 +358,7 @@ class FirestoreBackupService @Inject constructor(
      * @return [Result.success] on completion; [Result.failure] on any error.
      */
     suspend fun restoreAllArticlesPaginated(
+        startAtTimeAdded: Long? = null,
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
         onPage: suspend (List<Article>) -> Unit = {}
     ): Result<Unit> {
@@ -370,16 +378,14 @@ class FirestoreBackupService @Inject constructor(
                 Timber.d("Starting paginated restore of $totalCount articles")
 
                 while (hasMore) {
-                    val query = if (lastDocument != null) {
-                        getUserArticlesCollection(user.uid)
-                            .orderBy(UserArticleWire.TIME_ADDED)
-                            .startAfter(lastDocument)
-                            .limit(RESTORE_PAGE_LIMIT.toLong())
-                    } else {
-                        getUserArticlesCollection(user.uid)
-                            .orderBy(UserArticleWire.TIME_ADDED)
-                            .limit(RESTORE_PAGE_LIMIT.toLong())
+                    val ordered = getUserArticlesCollection(user.uid)
+                        .orderBy(UserArticleWire.TIME_ADDED, Query.Direction.DESCENDING)
+                    val positioned = when {
+                        lastDocument != null -> ordered.startAfter(lastDocument)
+                        startAtTimeAdded != null -> ordered.startAt(startAtTimeAdded)
+                        else -> ordered
                     }
+                    val query = positioned.limit(RESTORE_PAGE_LIMIT.toLong())
 
                     val snapshot = query.get().await()
 
