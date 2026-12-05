@@ -72,6 +72,9 @@ class SyncWorkerResultTest {
         // A full tag restore has completed unless a test says otherwise.
         coEvery { syncManager.needsFullTagRestore() } returns false
         every { syncManager.enqueueTagRestore() } returns Unit
+        // The phone holds the whole library unless a test says otherwise.
+        coEvery { syncManager.needsLibraryRestore() } returns false
+        every { syncManager.enqueueLibraryRestore() } returns Unit
     }
 
     private suspend fun runTagRestoreWorker(runAttemptCount: Int = 0): ListenableWorker.Result {
@@ -126,6 +129,36 @@ class SyncWorkerResultTest {
         coEvery { syncManager.needsFullTagRestore() } returns false
         runSyncWorker()
         coVerify(exactly = 1) { syncManager.enqueueTagRestore() }
+    }
+
+    @Test
+    fun syncWorker_startsALibraryRestoreOnlyWhileThePhoneLacksPartOfIt() = runTest {
+        coEvery { syncManager.pushLocalChanges() } returns SyncRunResult(pushed = 0, failed = 0)
+
+        coEvery { syncManager.needsLibraryRestore() } returns true
+        runSyncWorker()
+        coVerify(exactly = 1) { syncManager.enqueueLibraryRestore() }
+
+        coEvery { syncManager.needsLibraryRestore() } returns false
+        runSyncWorker()
+        coVerify(exactly = 1) { syncManager.enqueueLibraryRestore() }
+    }
+
+    @Test
+    fun syncWorker_aFailedLibraryCheckKeepsThePushResult() = runTest {
+        coEvery { syncManager.pushLocalChanges() } returns SyncRunResult(pushed = 1, failed = 0)
+        coEvery { syncManager.needsLibraryRestore() } throws IllegalStateException("count failed")
+
+        assertEquals(ListenableWorker.Result.success(), runSyncWorker())
+        coVerify(exactly = 0) { syncManager.enqueueLibraryRestore() }
+    }
+
+    @Test
+    fun syncWorker_checksNoLibraryWithNoUser() = runTest {
+        coEvery { syncManager.pushLocalChanges() } returns SyncRunResult(pushed = 0, failed = 0, noUser = true)
+
+        runSyncWorker()
+        coVerify(exactly = 0) { syncManager.needsLibraryRestore() }
     }
 
     @Test
