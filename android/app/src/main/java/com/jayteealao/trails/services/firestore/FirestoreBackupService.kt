@@ -19,6 +19,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
 import timber.log.Timber
 import javax.inject.Inject
@@ -419,16 +421,18 @@ class FirestoreBackupService @Inject constructor(
                         commitDeletionHeals(heals)
 
                         // Rehydrate large text from subcollection (parity with restoreArticle),
-                        // up to RESTORE_TAG_CHUNK_SIZE reads at once; the page keeps its order.
-                        val hydratedArticles = articles.chunked(RESTORE_TAG_CHUNK_SIZE).flatMap { chunk ->
-                            coroutineScope {
-                                chunk.map { article ->
-                                    async {
+                        // up to RESTORE_TAG_CHUNK_SIZE reads at once, a new read starting as soon
+                        // as one ends; the page keeps its order.
+                        val readSlots = Semaphore(RESTORE_TAG_CHUNK_SIZE)
+                        val hydratedArticles = coroutineScope {
+                            articles.map { article ->
+                                async {
+                                    readSlots.withPermit {
                                         val articleRef = getUserArticlesCollection(user.uid).document(article.itemId)
                                         rehydrateLargeText(article, articleRef, onUnreadText)
                                     }
-                                }.awaitAll()
-                            }
+                                }
+                            }.awaitAll()
                         }
 
                         fetchedCount += hydratedArticles.size
