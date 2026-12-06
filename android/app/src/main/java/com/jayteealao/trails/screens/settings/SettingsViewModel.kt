@@ -1,6 +1,7 @@
 package com.jayteealao.trails.screens.settings
 
 import androidx.lifecycle.ViewModel
+import com.jayteealao.trails.data.ArticleRepository
 import com.jayteealao.trails.data.SettingsPreferenceKeys
 import com.jayteealao.trails.screens.components.ErrorMessage
 import androidx.lifecycle.viewModelScope
@@ -16,7 +17,6 @@ import com.jayteealao.trails.data.account.PushThenWipe
 import com.jayteealao.trails.data.account.PushThenWipeResult
 import com.jayteealao.trails.data.account.UnsyncedChangesDialogState
 import com.jayteealao.trails.data.account.WipeReason
-import com.jayteealao.trails.data.local.database.ArticleDao
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
 import com.jayteealao.trails.sync.workers.RestoreWorkScheduler
 import com.jayteealao.trails.services.firestore.SyncFailures
@@ -72,7 +72,7 @@ class SettingsViewModel @Inject constructor(
     @Dispatcher(TrailsDispatchers.IO) private val ioDispatcher: CoroutineDispatcher,
     private val pushThenWipe: PushThenWipe,
     private val localDataOwner: LocalDataOwner,
-    private val articleDao: ArticleDao,
+    private val articleRepository: ArticleRepository,
     private val restoreWorkScheduler: RestoreWorkScheduler,
 ): ViewModel(), Store<SettingsState, SettingsEvent> {
 
@@ -151,7 +151,7 @@ class SettingsViewModel @Inject constructor(
         syncStateFlow,
         localDataStateFlow,
         accountVersion,
-        articleDao.observeArticleCount(),
+        articleRepository.observeArticleCount(),
     ) { prefs, sync, local, _, articleCount ->
         val currentUser = authRepository.getCurrentUser()
         SettingsState(

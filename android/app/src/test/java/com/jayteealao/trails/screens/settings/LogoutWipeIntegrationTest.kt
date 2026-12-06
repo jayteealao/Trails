@@ -12,6 +12,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.FirebaseUser
 import com.jayteealao.trails.common.NetworkMonitor
+import com.jayteealao.trails.data.ArticleRepository
 import com.jayteealao.trails.data.AuthRepository
 import com.jayteealao.trails.data.SharedPreferencesManager
 import com.jayteealao.trails.data.ThemePreference
@@ -141,7 +142,9 @@ class LogoutWipeIntegrationTest {
             ioDispatcher = Dispatchers.IO,
             pushThenWipe = PushThenWipe(reset),
             localDataOwner = owner,
-            articleDao = db.articleDao(),
+            articleRepository = mockk<ArticleRepository> {
+                every { observeArticleCount() } returns db.articleDao().observeArticleCount()
+            },
             restoreWorkScheduler = mockk(relaxed = true),
         )
     }
