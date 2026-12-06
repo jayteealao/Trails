@@ -676,6 +676,33 @@ class FirestoreSyncManagerTest {
         coVerify(exactly = 1) { articleDao.deleteCursor(FirestoreSyncManager.CURSOR_RESTORE_POSITION) }
     }
 
+    @Test
+    fun `a full pass with a failed article counts the pass and keeps the restore going`() = runTest {
+        stubRestoreDelivering(listOf(Article(itemId = "bad", timeAdded = 300)))
+        coEvery { articleDao.getArticleById("bad") } throws IllegalStateException("disk")
+
+        manager.performFullSync()
+
+        coVerify(exactly = 1) {
+            articleDao.setCursor(SyncCursor(FirestoreSyncManager.CURSOR_RESTORE_PASSES, 1L))
+        }
+        coVerify(exactly = 0) { articleDao.setCursor(match { it.name == FirestoreSyncManager.CURSOR_LIBRARY_COMPLETE }) }
+    }
+
+    @Test
+    fun `the last allowed pass with a failed article marks the library complete`() = runTest {
+        stubRestoreDelivering(listOf(Article(itemId = "bad", timeAdded = 300)))
+        coEvery { articleDao.getArticleById("bad") } throws IllegalStateException("disk")
+        coEvery { articleDao.getCursor(FirestoreSyncManager.CURSOR_RESTORE_PASSES) } returns
+            FirestoreSyncManager.MAX_INCOMPLETE_RESTORE_PASSES - 1
+
+        manager.performFullSync()
+
+        coVerify(exactly = 1) { articleDao.setCursor(match { it.name == FirestoreSyncManager.CURSOR_LIBRARY_COMPLETE }) }
+        coVerify(exactly = 1) { articleDao.deleteCursor(FirestoreSyncManager.CURSOR_RESTORE_POSITION) }
+        coVerify(exactly = 1) { articleDao.deleteCursor(FirestoreSyncManager.CURSOR_RESTORE_PASSES) }
+    }
+
     // ---- needsLibraryRestore -------------------------------------------------
 
     @Test
