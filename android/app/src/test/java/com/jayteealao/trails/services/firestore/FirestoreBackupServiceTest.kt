@@ -750,6 +750,46 @@ class FirestoreBackupServiceTest {
         assertNull(receivedArticles[0].text)
     }
 
+    /**
+     * A text read that fails delivers the article without its text and reports it through
+     * onUnreadText, so the caller does not count the page as fully restored. A missing text
+     * doc is not a failure.
+     */
+    @Test
+    fun `restoreAllArticlesPaginated reports an article whose text read failed`() = runTest {
+        stubCountQuery(1L)
+        val orderedQuery = mockk<Query>()
+        every { articlesCollection.orderBy("timeAdded", Query.Direction.DESCENDING) } returns orderedQuery
+
+        val docWithNullText = mockk<DocumentSnapshot>().also {
+            stubNoDeletionKeys(it)
+            every { it.data } returns storedDoc(Article(itemId = "unread1", text = null))
+        }
+        val page1 = mockk<QuerySnapshot>()
+        val page1Query = mockk<Query>()
+        every { orderedQuery.limit(50L) } returns page1Query
+        every { page1.documents } returns listOf(docWithNullText)
+        every { page1Query.get() } returns Tasks.forResult(page1)
+
+        val textCollection = mockk<CollectionReference>()
+        val textDocRef = mockk<DocumentReference>()
+        every { articleDoc.collection("text") } returns textCollection
+        every { textCollection.document("content") } returns textDocRef
+        every { textDocRef.get() } returns Tasks.forException(IllegalStateException("unavailable"))
+
+        val receivedArticles = mutableListOf<Article>()
+        var unread = 0
+        val result = service.restoreAllArticlesPaginated(
+            onPage = { page -> receivedArticles.addAll(page) },
+            onUnreadText = { unread++ },
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, receivedArticles.size)
+        assertNull(receivedArticles[0].text)
+        assertEquals(1, unread)
+    }
+
     // ---------------------------------------------------------------------------
     // A3 batchRestoreArticleTags read-count tests (batched-tag-reads slice)
     // ---------------------------------------------------------------------------
