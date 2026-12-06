@@ -724,11 +724,37 @@ class FirestoreSyncManagerTest {
 
     @Test
     fun `needsLibraryRestore marks a phone that holds every row complete`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
         coEvery { firestoreBackupService.getRemoteArticleCount() } returns Result.success(12_000)
         coEvery { articleDao.countAllArticleRows() } returns 12_000
 
         assertEquals(false, manager.needsLibraryRestore())
         coVerify(exactly = 1) { articleDao.setCursor(match { it.name == FirestoreSyncManager.CURSOR_LIBRARY_COMPLETE }) }
+    }
+
+    /**
+     * Rows saved only on this phone can reach the backend's count while a stopped restore
+     * still lacks older articles; a stored position keeps the restore going.
+     */
+    @Test
+    fun `needsLibraryRestore keeps a restore that stopped part-way going at the same count`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
+        coEvery { firestoreBackupService.getRemoteArticleCount() } returns Result.success(12_000)
+        coEvery { articleDao.countAllArticleRows() } returns 12_000
+        coEvery { articleDao.getCursor(FirestoreSyncManager.CURSOR_RESTORE_POSITION) } returns 1_500L
+
+        assertEquals(true, manager.needsLibraryRestore())
+        coVerify(exactly = 0) { articleDao.setCursor(any()) }
+    }
+
+    @Test
+    fun `needsLibraryRestore does not mark the library complete with no signed-in user`() = runTest {
+        every { auth.currentUser } returns null
+        coEvery { firestoreBackupService.getRemoteArticleCount() } returns Result.success(12_000)
+        coEvery { articleDao.countAllArticleRows() } returns 12_000
+
+        assertEquals(false, manager.needsLibraryRestore())
+        coVerify(exactly = 0) { articleDao.setCursor(any()) }
     }
 
     @Test
