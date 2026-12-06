@@ -308,9 +308,14 @@ class FirestoreBackupService @Inject constructor(
      * unchanged without an extra Firestore read.
      *
      * Brings the bulk restore path to parity with [restoreArticle], which already
-     * performs this rehydration for single-article fetches.
+     * performs this rehydration for single-article fetches. A failed read returns the article
+     * without its text and calls [onUnread], so a caller can count it as not restored.
      */
-    private suspend fun rehydrateLargeText(article: Article, articleRef: DocumentReference): Article {
+    private suspend fun rehydrateLargeText(
+        article: Article,
+        articleRef: DocumentReference,
+        onUnread: () -> Unit = {},
+    ): Article {
         if (article.text != null) return article
         return try {
             val textDoc = articleRef.collection(ARTICLE_TEXT_COLLECTION)
@@ -323,8 +328,11 @@ class FirestoreBackupService @Inject constructor(
             } else {
                 article
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.w(e, "Failed to rehydrate large text for article ${article.itemId}")
+            onUnread()
             article
         }
     }
@@ -355,12 +363,16 @@ class FirestoreBackupService @Inject constructor(
      * @param onPage Called with each page of rehydrated articles. Must be fast enough
      *   not to starve the paging loop; it blocks the loop while running (natural
      *   backpressure — Firestore reads only advance after Room writes complete).
+     * @param onUnreadText Called once for each article of a page whose long text could not be
+     *   read, before that page reaches [onPage]; the article is delivered without its text.
+     *   It may be called from several threads at once.
      * @return [Result.success] on completion; [Result.failure] on any error.
      */
     suspend fun restoreAllArticlesPaginated(
         startAtTimeAdded: Long? = null,
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
-        onPage: suspend (List<Article>) -> Unit = {}
+        onPage: suspend (List<Article>) -> Unit = {},
+        onUnreadText: () -> Unit = {},
     ): Result<Unit> {
         return withAuthenticatedUser { user ->
             try {
@@ -413,7 +425,7 @@ class FirestoreBackupService @Inject constructor(
                                 chunk.map { article ->
                                     async {
                                         val articleRef = getUserArticlesCollection(user.uid).document(article.itemId)
-                                        rehydrateLargeText(article, articleRef)
+                                        rehydrateLargeText(article, articleRef, onUnreadText)
                                     }
                                 }.awaitAll()
                             }

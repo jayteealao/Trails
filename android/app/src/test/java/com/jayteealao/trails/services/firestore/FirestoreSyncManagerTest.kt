@@ -309,7 +309,7 @@ class FirestoreSyncManagerTest {
         coEvery { firestoreBackupService.updateLastSyncTimestamp(any()) } returns Result.success(Unit)
 
         // Have restoreAllArticlesPaginated deliver remoteArticle via onPage callback.
-        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any()) } coAnswers {
+        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any(), any()) } coAnswers {
             val onPage = thirdArg<suspend (List<Article>) -> Unit>()
             onPage(listOf(remoteArticle))
             Result.success(Unit)
@@ -365,12 +365,12 @@ class FirestoreSyncManagerTest {
             Result.success(FirestoreBackupService.UserMetaSnapshot(isFirstSync = true, lastSyncTimestamp = null))
         coEvery { articleDao.countAllArticles() } returns 0
         coEvery { firestoreBackupService.getRemoteArticleCount() } returns Result.success(1)
-        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { firestoreBackupService.updateLastSyncTimestamp(any()) } returns Result.success(Unit)
 
         manager.performFullSync()
 
-        coVerify(exactly = 1) { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any()) }
+        coVerify(exactly = 1) { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any(), any()) }
         coVerify(exactly = 1) { firestoreBackupService.updateLastSyncTimestamp(any()) }
         assertTrue(manager.syncStatus.value is SyncStatus.Success)
     }
@@ -390,7 +390,7 @@ class FirestoreSyncManagerTest {
 
         manager.performFullSync()
 
-        coVerify(exactly = 0) { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any()) }
+        coVerify(exactly = 0) { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any(), any()) }
         coVerify(exactly = 1) { firestoreBackupService.updateLastSyncTimestamp(any()) }
         assertEquals(SyncStatus.Success("Up to date"), manager.syncStatus.value)
     }
@@ -417,7 +417,7 @@ class FirestoreSyncManagerTest {
 
         // restoreAllArticlesPaginated returns success without invoking onPage (focus is on
         // dispatch verification, not callback invocation — see streaming-restore Deviation 1).
-        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { firestoreBackupService.updateLastSyncTimestamp(any()) } returns Result.success(Unit)
 
         manager.performFullSync()
@@ -512,7 +512,7 @@ class FirestoreSyncManagerTest {
         coEvery { articleDao.countAllArticles() } returns 0
         coEvery { firestoreBackupService.getRemoteArticleCount() } returns Result.success(1)
         coEvery { firestoreBackupService.updateLastSyncTimestamp(any()) } returns Result.success(Unit)
-        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any()) } coAnswers {
+        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any(), any()) } coAnswers {
             val onPage = thirdArg<suspend (List<Article>) -> Unit>()
             onPage(listOf(remoteArticle))
             Result.success(Unit)
@@ -544,7 +544,7 @@ class FirestoreSyncManagerTest {
         coEvery { articleDao.countAllArticles() } returns 0
         coEvery { firestoreBackupService.getRemoteArticleCount() } returns Result.success(1)
         coEvery { firestoreBackupService.updateLastSyncTimestamp(any()) } returns Result.success(Unit)
-        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any()) } coAnswers {
+        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any(), any()) } coAnswers {
             val onPage = thirdArg<suspend (List<Article>) -> Unit>()
             onPage(listOf(remoteArticle))
             Result.success(Unit)
@@ -560,8 +560,15 @@ class FirestoreSyncManagerTest {
 
     // ---- Library restore: resume position and completion -------------------
 
-    /** A first-sync restore whose service delivers [pages] through onPage, newest first. */
-    private fun stubRestoreDelivering(vararg pages: List<Article>, error: Throwable? = null) {
+    /**
+     * A first-sync restore whose service delivers [pages] through onPage, newest first. The
+     * page at [unreadTextOnPage] reports one article whose long text could not be read.
+     */
+    private fun stubRestoreDelivering(
+        vararg pages: List<Article>,
+        error: Throwable? = null,
+        unreadTextOnPage: Int = -1,
+    ) {
         every { auth.currentUser } returns signedInUser("u1")
         coEvery { firestoreBackupService.getUserMetaSnapshot() } returns
             Result.success(FirestoreBackupService.UserMetaSnapshot(isFirstSync = true, lastSyncTimestamp = null))
@@ -571,9 +578,13 @@ class FirestoreSyncManagerTest {
         coEvery { firestoreBackupService.batchRestoreArticleTags(any()) } returns emptyMap()
         coEvery { articleDao.getArticleById(any()) } returns null
         coEvery { articleDao.restoreRemoteArticle(any(), any(), any(), any()) } returns emptyList()
-        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any()) } coAnswers {
+        coEvery { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any(), any()) } coAnswers {
             val onPage = thirdArg<suspend (List<Article>) -> Unit>()
-            pages.forEach { onPage(it) }
+            val onUnreadText = arg<() -> Unit>(3)
+            pages.forEachIndexed { index, page ->
+                if (index == unreadTextOnPage) onUnreadText()
+                onPage(page)
+            }
             if (error == null) Result.success(Unit) else Result.failure(error)
         }
     }
@@ -587,7 +598,7 @@ class FirestoreSyncManagerTest {
 
         manager.performFullSync()
 
-        coVerify(exactly = 1) { firestoreBackupService.restoreAllArticlesPaginated(1_500L, any(), any()) }
+        coVerify(exactly = 1) { firestoreBackupService.restoreAllArticlesPaginated(1_500L, any(), any(), any()) }
     }
 
     @Test
@@ -598,7 +609,7 @@ class FirestoreSyncManagerTest {
 
         manager.performFullSync()
 
-        coVerify(exactly = 1) { firestoreBackupService.restoreAllArticlesPaginated(null, any(), any()) }
+        coVerify(exactly = 1) { firestoreBackupService.restoreAllArticlesPaginated(null, any(), any(), any()) }
         coVerify(exactly = 0) { articleDao.setCursor(match { it.name == FirestoreSyncManager.CURSOR_RESTORE_POSITION }) }
     }
 
@@ -635,6 +646,24 @@ class FirestoreSyncManagerTest {
         coVerify(exactly = 0) { articleDao.setCursor(position(200)) }
         coVerify(exactly = 0) { articleDao.setCursor(position(100)) }
         coVerify(exactly = 0) { articleDao.setCursor(match { it.name == FirestoreSyncManager.CURSOR_LIBRARY_COMPLETE }) }
+    }
+
+    @Test
+    fun `a page with an unread article text stops the position there and withholds the marker`() = runTest {
+        stubRestoreDelivering(
+            listOf(Article(itemId = "a", timeAdded = 300)),
+            listOf(Article(itemId = "long", timeAdded = 200)),
+            listOf(Article(itemId = "c", timeAdded = 100)),
+            unreadTextOnPage = 1,
+        )
+
+        manager.performFullSync()
+
+        coVerify(exactly = 1) { articleDao.setCursor(position(300)) }
+        coVerify(exactly = 0) { articleDao.setCursor(position(200)) }
+        coVerify(exactly = 0) { articleDao.setCursor(position(100)) }
+        coVerify(exactly = 0) { articleDao.setCursor(match { it.name == FirestoreSyncManager.CURSOR_LIBRARY_COMPLETE }) }
+        coVerify(exactly = 0) { articleDao.deleteCursor(FirestoreSyncManager.CURSOR_RESTORE_POSITION) }
     }
 
     @Test
@@ -700,7 +729,7 @@ class FirestoreSyncManagerTest {
         assertEquals(offline, result.interruptedBy)
         assertTrue(manager.syncStatus.value is SyncStatus.Error)
         coVerify(exactly = 0) { firestoreBackupService.updateLastSyncTimestamp(any()) }
-        coVerify(exactly = 0) { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any()) }
+        coVerify(exactly = 0) { firestoreBackupService.restoreAllArticlesPaginated(any(), any(), any(), any()) }
     }
 
     // ---- Inline backup of one article --------------------------------------

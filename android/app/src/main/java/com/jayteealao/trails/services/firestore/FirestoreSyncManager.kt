@@ -1022,11 +1022,13 @@ class FirestoreSyncManager @Inject constructor(
      *
      * Pages come newest first. Until a restore has completed ([CURSOR_LIBRARY_COMPLETE]), the
      * run starts from [CURSOR_RESTORE_POSITION] and moves it down after each page stored with
-     * no failed article, so a restore that stopped resumes where it was. A run that reads every
-     * page with no failed article sets the marker and drops the position.
+     * no failed article, so a restore that stopped resumes where it was. An article whose long
+     * text could not be read counts as failed. A run that reads every page with no failed
+     * article sets the marker and drops the position.
      */
     private suspend fun restoreRemoteArticles(uid: String): SyncRunResult {
         var failedApplies = 0
+        val unreadTexts = AtomicInteger(0)
         val completedBefore = articleDao.getCursor(CURSOR_LIBRARY_COMPLETE) != null
         val resumeFrom = if (completedBefore) null else articleDao.getCursor(CURSOR_RESTORE_POSITION)
         if (resumeFrom != null) Timber.d("restore resume from=$resumeFrom")
@@ -1042,12 +1044,13 @@ class FirestoreSyncManager @Inject constructor(
                 // Move the position only while every page so far stored whole: past a failed
                 // article, a resume must read it again.
                 val oldest = pageArticles.minOfOrNull { it.timeAdded }
-                if (!completedBefore && failedApplies == 0 && oldest != null) {
+                if (!completedBefore && failedApplies == 0 && unreadTexts.get() == 0 && oldest != null) {
                     articleDao.setCursor(SyncCursor(CURSOR_RESTORE_POSITION, oldest))
                 }
-            }
+            },
+            onUnreadText = { unreadTexts.incrementAndGet() },
         ).exceptionOrNull()
-        if (restoreError == null && failedApplies == 0 && !completedBefore) {
+        if (restoreError == null && failedApplies == 0 && unreadTexts.get() == 0 && !completedBefore) {
             articleDao.setCursor(SyncCursor(CURSOR_LIBRARY_COMPLETE, System.currentTimeMillis()))
             articleDao.deleteCursor(CURSOR_RESTORE_POSITION)
         }
