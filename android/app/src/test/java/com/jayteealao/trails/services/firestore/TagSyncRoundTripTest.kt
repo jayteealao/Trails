@@ -525,4 +525,39 @@ class TagSyncRoundTripTest {
         assertEquals(TagRow.APPLIED, dao.getTagRow("old", "garden")!!.state)
         assertFalse(manager.needsFullTagRestore())
     }
+
+    @Test
+    fun fullTagRestore_thatStopsPartWay_resumesAfterThePagesItStored() = runTest {
+        seedOldArticleWithBackfilledTags()
+        // A full page of articles newer than "old", saved one minute apart.
+        val newer = (0 until FirestoreSyncManager.TAG_RESTORE_PAGE_SIZE).map { i ->
+            Article(
+                itemId = "n$i",
+                title = "Article n$i",
+                url = "https://example.com/n$i",
+                timeAdded = now - i * 60_000L,
+                timeUpdated = now - i * 60_000L,
+            )
+        }
+        dao.upsertArticles(newer)
+        fake.failingReads += "users/u1/articles/old/tags"
+
+        val stopped = manager.restoreAllTags()
+
+        // The first page (the newer articles) is stored; the page with "old" failed.
+        assertFalse(stopped.completed)
+        assertEquals(FirestoreSyncManager.TAG_RESTORE_PAGE_SIZE, stopped.articles)
+        assertEquals(newer.last().timeAdded, dao.getCursor(FirestoreSyncManager.CURSOR_TAGS_RESTORE_POSITION))
+
+        // The next run starts at the stored position: a newest article's tags are not read
+        // again, so a read that would now fail for it does not stop the run.
+        fake.failingReads.clear()
+        fake.failingReads += "users/u1/articles/n0/tags"
+        val resumed = manager.restoreAllTags()
+
+        assertTrue(resumed.completed)
+        assertEquals(TagRow.APPLIED, dao.getTagRow("old", "garden")!!.state)
+        assertNull(dao.getCursor(FirestoreSyncManager.CURSOR_TAGS_RESTORE_POSITION))
+        assertFalse(manager.needsFullTagRestore())
+    }
 }

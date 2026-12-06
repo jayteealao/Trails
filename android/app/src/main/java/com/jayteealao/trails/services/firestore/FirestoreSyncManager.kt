@@ -163,6 +163,12 @@ class FirestoreSyncManager @Inject constructor(
         internal const val CURSOR_TAGS_FULL = "tags_full"
 
         /**
+         * The `timeAdded` of the oldest article of the last page a full tag restore stored,
+         * while that restore has not completed. A restore that stopped resumes there.
+         */
+        internal const val CURSOR_TAGS_RESTORE_POSITION = "tags_restore_position"
+
+        /**
          * The `timeAdded` of the oldest article of the last page a library restore stored
          * whole, while that restore has not completed. A restore that stopped resumes there.
          */
@@ -1337,8 +1343,9 @@ class FirestoreSyncManager @Inject constructor(
      *
      * When every page is stored it moves the tag and vocabulary cursors forward to the newest
      * `updatedAt` read and sets [CURSOR_TAGS_FULL]. A failed or timed-out read stops it with
-     * the pages before it kept and the marker unset, so the next run starts again (merging a
-     * row twice gives the same result).
+     * the pages before it kept and the marker unset. After each stored page it moves
+     * [CURSOR_TAGS_RESTORE_POSITION] down to the page's oldest article, so the next run starts
+     * there, inclusive (merging a row twice gives the same result); completion drops it.
      */
     suspend fun restoreAllTags(onProgress: suspend (done: Int, total: Int) -> Unit = { _, _ -> }): TagRestoreResult {
         val user = auth.currentUser ?: return TagRestoreResult()
@@ -1347,29 +1354,32 @@ class FirestoreSyncManager @Inject constructor(
             return TagRestoreResult()
         }
         val startedAt = System.currentTimeMillis()
-        val articleIds = articleDao.getLiveArticleIds()
+        val resumeFrom = articleDao.getCursor(CURSOR_TAGS_RESTORE_POSITION)
+        if (resumeFrom != null) Timber.d("tag_restore resume from=%d", resumeFrom)
+        val articles = articleDao.getLiveArticleKeys(resumeFrom ?: Long.MAX_VALUE)
         var read = 0
         var pulled = 0
         var taken = 0
         var newestTag = 0L
         try {
-            for (page in articleIds.chunked(TAG_RESTORE_PAGE_SIZE)) {
+            for (page in articles.chunked(TAG_RESTORE_PAGE_SIZE)) {
                 val remoteTags = withTimeoutOrNull(TAG_RESTORE_PAGE_TIMEOUT_MS) {
-                    firestoreBackupService.pullChangedTags(page, since = null)
+                    firestoreBackupService.pullChangedTags(page.map { it.itemId }, since = null)
                 }
                 if (remoteTags == null) {
-                    Timber.w("tag_restore stopped: a read failed or timed out after %d of %d articles", read, articleIds.size)
+                    Timber.w("tag_restore stopped: a read failed or timed out after %d of %d articles", read, articles.size)
                     return TagRestoreResult(read, pulled, taken)
                 }
                 val rows = remoteTags.values.flatten()
                 tagRestoreGate.withLock {
                     checkStillOwnedBy(user.uid)
                     taken += articleDao.mergeRemoteTagRows(remoteTags.keys.toList(), rows, ::mergeRemoteTag).size
+                    articleDao.setCursor(SyncCursor(CURSOR_TAGS_RESTORE_POSITION, page.minOf { it.timeAdded }))
                 }
                 read += page.size
                 pulled += rows.size
                 newestTag = maxOf(newestTag, rows.maxOfOrNull { it.updatedAt } ?: 0L)
-                onProgress(read, articleIds.size)
+                onProgress(read, articles.size)
             }
 
             val vocabulary = withTimeoutOrNull(TAG_PULL_TIMEOUT_MS) {
@@ -1390,6 +1400,7 @@ class FirestoreSyncManager @Inject constructor(
                 val newestEntry = vocabulary.maxOfOrNull { it.updatedAt } ?: 0L
                 if (newestEntry > vocabularyCursor) articleDao.setCursor(SyncCursor(CURSOR_VOCABULARY, newestEntry))
                 articleDao.setCursor(SyncCursor(CURSOR_TAGS_FULL, startedAt))
+                articleDao.deleteCursor(CURSOR_TAGS_RESTORE_POSITION)
             }
             Timber.d("tag_restore articles=%d pulled=%d taken=%d", read, pulled, taken)
             return TagRestoreResult(read, pulled, taken, completed = true)
