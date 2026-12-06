@@ -68,6 +68,7 @@ class SettingsViewModelTest {
     /** The stored theme name; it outlives a view model, as the preferences file does. */
     private val storedTheme = MutableStateFlow<String?>(null)
     private val failureCount = MutableStateFlow(0)
+    private val articleCount = MutableStateFlow(0)
     private val syncStatus = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
     private val user = mockk<FirebaseUser>().also {
         every { it.uid } returns "owner-a"
@@ -80,6 +81,7 @@ class SettingsViewModelTest {
         Dispatchers.setMain(dispatcher)
         articleDao = mockk()
         every { articleDao.observeSyncFailureCount() } returns failureCount
+        every { articleDao.observeArticleCount() } returns articleCount
         prefs = mockk(relaxed = true)
         every { prefs.booleanFlow(any(), any()) } returns flowOf(false)
         every { prefs.getBoolean(any(), any()) } returns false
@@ -118,6 +120,7 @@ class SettingsViewModelTest {
         ioDispatcher = dispatcher,
         pushThenWipe = PushThenWipe(reset),
         localDataOwner = owner,
+        articleDao = articleDao,
     )
 
     /** Subscribes to state and events for the rest of the test; returns the event list. */
@@ -130,6 +133,18 @@ class SettingsViewModelTest {
     }
 
     private fun dialog(vm: SettingsViewModel) = vm.state.value.unsyncedChangesDialog
+
+    @Test
+    fun articleCount_followsTheLiveArticlesOnThePhone() = runTest(dispatcher) {
+        articleCount.value = 1200
+        val vm = viewModel()
+        observe(vm)
+        assertEquals(1200, vm.state.value.articleCount)
+
+        articleCount.value = 8421
+        runCurrent()
+        assertEquals(8421, vm.state.value.articleCount)
+    }
 
     @Test
     fun logoutOnly_pushesPendingChangesThenSignsOut_andClearsNothing() = runTest(dispatcher) {

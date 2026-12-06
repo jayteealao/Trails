@@ -141,6 +141,7 @@ class LogoutWipeIntegrationTest {
             ioDispatcher = Dispatchers.IO,
             pushThenWipe = PushThenWipe(reset),
             localDataOwner = owner,
+            articleDao = db.articleDao(),
         )
     }
 

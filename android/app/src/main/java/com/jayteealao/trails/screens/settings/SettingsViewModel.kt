@@ -16,6 +16,7 @@ import com.jayteealao.trails.data.account.PushThenWipe
 import com.jayteealao.trails.data.account.PushThenWipeResult
 import com.jayteealao.trails.data.account.UnsyncedChangesDialogState
 import com.jayteealao.trails.data.account.WipeReason
+import com.jayteealao.trails.data.local.database.ArticleDao
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
 import com.jayteealao.trails.services.firestore.SyncFailures
 import com.jayteealao.trails.services.firestore.SyncRunStatus
@@ -70,6 +71,7 @@ class SettingsViewModel @Inject constructor(
     @Dispatcher(TrailsDispatchers.IO) private val ioDispatcher: CoroutineDispatcher,
     private val pushThenWipe: PushThenWipe,
     private val localDataOwner: LocalDataOwner,
+    private val articleDao: ArticleDao,
 ): ViewModel(), Store<SettingsState, SettingsEvent> {
 
     // Tartlet Store implementation - Event handling
@@ -147,7 +149,8 @@ class SettingsViewModel @Inject constructor(
         syncStateFlow,
         localDataStateFlow,
         accountVersion,
-    ) { prefs, sync, local, _ ->
+        articleDao.observeArticleCount(),
+    ) { prefs, sync, local, _, articleCount ->
         val currentUser = authRepository.getCurrentUser()
         SettingsState(
             useFreedium = prefs.useFreedium,
@@ -161,6 +164,7 @@ class SettingsViewModel @Inject constructor(
             lastError = sync.lastError,
             userEmail = accountNameOf(currentUser),
             isAnonymous = currentUser?.isAnonymous ?: false,
+            articleCount = articleCount,
             syncFailureCount = local.syncFailureCount,
             isRetryingFailures = local.isRetryingFailures,
             retryFailed = local.retryFailed,

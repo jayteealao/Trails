@@ -36,6 +36,10 @@ interface ArticleDao {
     @Query("SELECT COUNT(*) FROM article WHERE deleted_at IS NULL")
     suspend fun countAllArticles(): Int
 
+    /** How many live articles are on this phone, archived ones included; Settings shows it. */
+    @Query("SELECT COUNT(*) FROM article WHERE deleted_at IS NULL")
+    fun observeArticleCount(): Flow<Int>
+
     /**
      * Every article row, deleted ones included: the restore stores a soft-deleted backend
      * article as a row too, so this compares with the backend's document count.
