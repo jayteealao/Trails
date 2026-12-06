@@ -210,7 +210,8 @@ class FirestoreSyncManager @Inject constructor(
     // so a full sync holding it for a whole library does not hold the restore back: each page
     // is one Room transaction through mergeRemoteTag, which gives the same rows in any order
     // against a push, a pull or a restore. Only a wipe must exclude it, so runExclusive takes
-    // both gates, always the sync gate first.
+    // both gates, always the sync gate first. needsLibraryRestore takes it too, so a wipe cannot
+    // land between its owner check and its write of the completion marker.
     private val tagRestoreGate = Mutex()
 
     // Wipes waiting for, or holding, the gate. A restore stops at its next page while one
@@ -1274,21 +1275,36 @@ class FirestoreSyncManager @Inject constructor(
 
     /**
      * Whether this phone still lacks part of the library. True while no restore has completed
-     * ([CURSOR_LIBRARY_COMPLETE]) and the phone holds fewer article rows than the backend holds
-     * documents; both counts include deleted articles. A phone that holds as many is marked
-     * complete, so an existing install is never restored again. A failed count read answers
-     * false: the next periodic run asks again.
+     * ([CURSOR_LIBRARY_COMPLETE]) and either the phone holds fewer article rows than the
+     * backend holds documents (both counts include deleted articles), or a restore stopped
+     * part-way ([CURSOR_RESTORE_POSITION] is stored): rows saved only on this phone can reach
+     * the backend's count while older articles are still missing, so a started restore runs
+     * until it reads every page. A phone that never started one and holds as many rows is
+     * marked complete, so an existing install is never restored again. A failed count read
+     * answers false: the next periodic run asks again.
      */
     suspend fun needsLibraryRestore(): Boolean {
         if (articleDao.getCursor(CURSOR_LIBRARY_COMPLETE) != null) return false
         val remote = firestoreBackupService.getRemoteArticleCount().getOrNull() ?: return false
         val local = articleDao.countAllArticleRows()
-        if (local >= remote) {
-            articleDao.setCursor(SyncCursor(CURSOR_LIBRARY_COMPLETE, System.currentTimeMillis()))
-            return false
+        if (local < remote) {
+            Timber.d("library restore needed: local=%d remote=%d", local, remote)
+            return true
         }
-        Timber.d("library restore needed: local=%d remote=%d", local, remote)
-        return true
+        if (articleDao.getCursor(CURSOR_RESTORE_POSITION) != null) {
+            Timber.d("library restore needed: a restore stopped part-way (local=%d remote=%d)", local, remote)
+            return true
+        }
+        val uid = auth.currentUser?.uid ?: return false
+        return tagRestoreGate.withLock {
+            try {
+                checkStillOwnedBy(uid)
+            } catch (e: SyncAbortedException) {
+                return@withLock false
+            }
+            articleDao.setCursor(SyncCursor(CURSOR_LIBRARY_COMPLETE, System.currentTimeMillis()))
+            false
+        }
     }
 
     /**
