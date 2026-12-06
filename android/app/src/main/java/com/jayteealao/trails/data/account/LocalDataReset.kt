@@ -12,6 +12,7 @@ import com.jayteealao.trails.services.firestore.FirestoreSyncManager
 import com.jayteealao.trails.services.firestore.SyncRunStatus
 import com.jayteealao.trails.sync.workers.FirestoreRestoreWorker
 import com.jayteealao.trails.sync.workers.FirestoreSyncWorker
+import com.jayteealao.trails.sync.workers.TagRestoreWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -43,13 +44,14 @@ class LocalDataReset @Inject constructor(
 
     /**
      * Cancel every sync and restore request. Request builders tag each request with its
-     * worker class name, so this covers the one-time backup and restore work and the
-     * periodic sync.
+     * worker class name, so this covers the one-time backup work, the library and tag
+     * restores, and the periodic sync.
      */
     suspend fun cancelSyncWork() {
         val workManager = WorkManager.getInstance(context)
         workManager.cancelAllWorkByTag(FirestoreSyncWorker::class.java.name).await()
         workManager.cancelAllWorkByTag(FirestoreRestoreWorker::class.java.name).await()
+        workManager.cancelAllWorkByTag(TagRestoreWorker::class.java.name).await()
     }
 
     /**
