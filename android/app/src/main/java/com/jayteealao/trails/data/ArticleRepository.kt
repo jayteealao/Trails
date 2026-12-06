@@ -108,6 +108,9 @@ interface ArticleRepository: Syncable {
     /** The reader's tag vocabulary on this phone, approved and pending. */
     fun observeVocabulary(): Flow<List<TagVocabularyEntry>>
 
+    /** How many live articles this phone holds. */
+    fun observeArticleCount(): Flow<Int>
+
     suspend fun archive(itemId: String)
 
     suspend fun delete(itemId: String)
@@ -327,6 +330,8 @@ class ArticleRepositoryImpl @Inject constructor(
     override fun observeTagRows(itemId: String): Flow<List<ArticleTags>> = articleDao.observeTagRows(itemId)
 
     override fun observeVocabulary(): Flow<List<TagVocabularyEntry>> = articleDao.observeVocabulary()
+
+    override fun observeArticleCount(): Flow<Int> = articleDao.observeArticleCount()
 
     /**
      * The vocabulary change that applying [tag] makes: a new approved entry of the reader's,

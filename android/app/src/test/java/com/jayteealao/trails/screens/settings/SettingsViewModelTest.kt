@@ -1,6 +1,7 @@
 package com.jayteealao.trails.screens.settings
 
 import com.jayteealao.trails.services.firestore.SyncFailures
+import com.jayteealao.trails.data.ArticleRepository
 import com.jayteealao.trails.data.SettingsPreferenceKeys
 import com.jayteealao.trails.screens.components.ErrorMessage
 import com.google.firebase.auth.FirebaseUser
@@ -61,6 +62,7 @@ class SettingsViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
     private lateinit var articleDao: ArticleDao
+    private lateinit var articleRepository: ArticleRepository
     private lateinit var prefs: SharedPreferencesManager
     private lateinit var syncManager: FirestoreSyncManager
     private lateinit var scheduler: RestoreWorkScheduler
@@ -83,7 +85,8 @@ class SettingsViewModelTest {
         Dispatchers.setMain(dispatcher)
         articleDao = mockk()
         every { articleDao.observeSyncFailureCount() } returns failureCount
-        every { articleDao.observeArticleCount() } returns articleCount
+        articleRepository = mockk()
+        every { articleRepository.observeArticleCount() } returns articleCount
         prefs = mockk(relaxed = true)
         every { prefs.booleanFlow(any(), any()) } returns flowOf(false)
         every { prefs.getBoolean(any(), any()) } returns false
@@ -123,7 +126,7 @@ class SettingsViewModelTest {
         ioDispatcher = dispatcher,
         pushThenWipe = PushThenWipe(reset),
         localDataOwner = owner,
-        articleDao = articleDao,
+        articleRepository = articleRepository,
         restoreWorkScheduler = scheduler,
     )
 
