@@ -15,6 +15,7 @@ import com.jayteealao.trails.data.account.UnsyncedChangesDialogState
 import com.jayteealao.trails.data.account.WipeReason
 import com.jayteealao.trails.data.local.database.ArticleDao
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
+import com.jayteealao.trails.sync.workers.RestoreWorkScheduler
 import com.jayteealao.trails.services.firestore.SyncRunResult
 import com.jayteealao.trails.services.firestore.SyncStatus
 import io.mockk.coEvery
@@ -62,6 +63,7 @@ class SettingsViewModelTest {
     private lateinit var articleDao: ArticleDao
     private lateinit var prefs: SharedPreferencesManager
     private lateinit var syncManager: FirestoreSyncManager
+    private lateinit var scheduler: RestoreWorkScheduler
     private lateinit var authRepository: AuthRepository
     private lateinit var reset: LocalDataReset
     private lateinit var owner: LocalDataOwner
@@ -96,7 +98,8 @@ class SettingsViewModelTest {
         every { syncManager.lastSyncTime } returns MutableStateFlow(0L)
         every { syncManager.syncStatus } returns syncStatus
         every { syncManager.lastError } returns MutableStateFlow<String?>(null)
-        every { syncManager.enqueueTagRestore() } returns Unit
+        scheduler = mockk()
+        every { scheduler.enqueueTagRestore() } returns Unit
         authRepository = mockk(relaxed = true)
         every { authRepository.getCurrentUser() } returns user
         reset = mockk()
@@ -121,6 +124,7 @@ class SettingsViewModelTest {
         pushThenWipe = PushThenWipe(reset),
         localDataOwner = owner,
         articleDao = articleDao,
+        restoreWorkScheduler = scheduler,
     )
 
     /** Subscribes to state and events for the rest of the test; returns the event list. */

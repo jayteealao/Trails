@@ -11,7 +11,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.jayteealao.trails.services.firestore.FirestoreSyncManager
+import com.jayteealao.trails.services.firestore.TagRestorer
 import com.jayteealao.trails.services.firestore.syncConstraints
 import com.jayteealao.trails.sync.initializers.syncForegroundInfo
 import dagger.assisted.Assisted
@@ -25,10 +25,9 @@ import javax.inject.Inject
 
 /**
  * Brings every tag and suggestion the backend wrote down to the phone, with the whole tag
- * list, through [FirestoreSyncManager.restoreAllTags]. It reads only the tag subcollections,
+ * list, through [TagRestorer.restoreAllTags]. It reads only the tag subcollections,
  * runs in the foreground so closing the app does not stop it, and retries a run that stopped
- * on a failed read; each retry starts again from the first page, which merges to the same
- * result.
+ * on a failed read; each retry resumes after the pages already stored.
  */
 @HiltWorker
 class TagRestoreWorker @AssistedInject constructor(
@@ -37,7 +36,7 @@ class TagRestoreWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, workerParams) {
 
     @Inject
-    lateinit var firestoreSyncManager: FirestoreSyncManager
+    lateinit var tagRestorer: TagRestorer
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
         appContext.syncForegroundInfo()
@@ -45,7 +44,7 @@ class TagRestoreWorker @AssistedInject constructor(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             setForeground(getForegroundInfo())
-            val result = firestoreSyncManager.restoreAllTags { done, total ->
+            val result = tagRestorer.restoreAllTags { done, total ->
                 setProgress(workDataOf(PROGRESS to if (total == 0) 100 else done * 100 / total))
             }
             Timber.d(
