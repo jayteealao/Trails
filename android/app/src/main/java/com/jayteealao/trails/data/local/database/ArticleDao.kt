@@ -29,6 +29,9 @@ const val MAX_SYNC_FAILURES = 3
  */
 data class SavedArticle(val itemId: String, val alreadySaved: Boolean)
 
+/** A live article's id and save time, as a full tag restore pages them. */
+data class LiveArticleKey(val itemId: String, val timeAdded: Long)
+
 @Dao
 @DaoReturnTypeConverters(PagingSourceDaoReturnTypeConverter::class)
 interface ArticleDao {
@@ -433,9 +436,12 @@ interface ArticleDao {
     @Query("SELECT itemId FROM article WHERE deleted_at IS NULL AND timeAdded > :since ORDER BY timeAdded DESC LIMIT :limit")
     suspend fun getRecentLiveArticleIds(since: Long, limit: Int): List<String>
 
-    /** Every live article, newest first: the articles a full tag restore reads. */
-    @Query("SELECT itemId FROM article WHERE deleted_at IS NULL ORDER BY timeAdded DESC")
-    suspend fun getLiveArticleIds(): List<String>
+    /**
+     * The live articles saved at or before [atOrBefore], newest first: the articles a full tag
+     * restore reads, from where it stopped.
+     */
+    @Query("SELECT itemId, timeAdded FROM article WHERE deleted_at IS NULL AND timeAdded <= :atOrBefore ORDER BY timeAdded DESC")
+    suspend fun getLiveArticleKeys(atOrBefore: Long): List<LiveArticleKey>
 
     /**
      * Rows whose current version Firestore has not confirmed: unsent edits, unsent
