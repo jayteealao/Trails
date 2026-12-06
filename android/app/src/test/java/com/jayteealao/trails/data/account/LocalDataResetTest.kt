@@ -24,6 +24,7 @@ import com.jayteealao.trails.services.firestore.SyncRunResult
 import com.jayteealao.trails.services.firestore.SyncTimeoutException
 import com.jayteealao.trails.sync.workers.FirestoreRestoreWorker
 import com.jayteealao.trails.sync.workers.FirestoreSyncWorker
+import com.jayteealao.trails.sync.workers.TagRestoreWorker
 import com.jayteealao.trails.testing.JvmRoomDatabase
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -166,6 +167,8 @@ class LocalDataResetTest {
         workManager.enqueueUniqueWork("FirestoreBackupWork", ExistingWorkPolicy.KEEP, syncRequest).result.get()
         val restoreRequest = FirestoreRestoreWorker.startUpRestoreWork()
         workManager.enqueue(restoreRequest).result.get()
+        val tagRestoreRequest = TagRestoreWorker.request()
+        workManager.enqueue(tagRestoreRequest).result.get()
         assertEquals(3L, count("SELECT COUNT(*) FROM article_fts WHERE article_fts MATCH 'river'"))
 
         reset.wipeLocalData()
@@ -176,6 +179,7 @@ class LocalDataResetTest {
         assertFalse(archives.exists())
         assertEquals(WorkInfo.State.CANCELLED, workManager.getWorkInfoById(syncRequest.id).get()!!.state)
         assertEquals(WorkInfo.State.CANCELLED, workManager.getWorkInfoById(restoreRequest.id).get()!!.state)
+        assertEquals(WorkInfo.State.CANCELLED, workManager.getWorkInfoById(tagRestoreRequest.id).get()!!.state)
     }
 
     @Test
