@@ -38,6 +38,7 @@ import com.jayteealao.trails.network.ArticleTags
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
 import com.jayteealao.trails.sync.workers.ArticleSummaryScheduler
 import com.jayteealao.trails.sync.workers.FirestoreSyncWorker
+import com.jayteealao.trails.sync.workers.RestoreWorkScheduler
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -192,6 +193,7 @@ class ArticleRepositoryImpl @Inject constructor(
     private val firestoreSyncManager: FirestoreSyncManager,
     @ApplicationScope private val coroutineScope: CoroutineScope,
     private val summaryScheduler: ArticleSummaryScheduler,
+    private val restoreWorkScheduler: RestoreWorkScheduler = RestoreWorkScheduler(context),
 ) : ArticleRepository {
 
 //    override fun pockets(): PagingSource<Int, ArticleItem> = pocketDao.getArticles()
@@ -434,7 +436,7 @@ class ArticleRepositoryImpl @Inject constructor(
      * Useful when user signs in on a new device
      */
     override fun restoreFromFirestore() {
-        firestoreSyncManager.enqueueLibraryRestore()
+        restoreWorkScheduler.enqueueLibraryRestore()
     }
 
     /** Serialises the read and the write of [offerArticleText], so two offers cannot interleave. */

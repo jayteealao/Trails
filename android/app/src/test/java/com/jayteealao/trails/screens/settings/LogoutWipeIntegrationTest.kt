@@ -142,6 +142,7 @@ class LogoutWipeIntegrationTest {
             pushThenWipe = PushThenWipe(reset),
             localDataOwner = owner,
             articleDao = db.articleDao(),
+            restoreWorkScheduler = mockk(relaxed = true),
         )
     }
 

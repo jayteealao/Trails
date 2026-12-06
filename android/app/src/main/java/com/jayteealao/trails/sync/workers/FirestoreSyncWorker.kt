@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.jayteealao.trails.data.archive.ArchiveService
 import com.jayteealao.trails.services.firestore.FirestoreSyncManager
+import com.jayteealao.trails.services.firestore.TagRestorer
 import com.jayteealao.trails.services.firestore.SyncRunStatus
 import com.jayteealao.trails.services.firestore.syncConstraints
 import com.jayteealao.trails.sync.initializers.syncForegroundInfo
@@ -36,6 +37,12 @@ class FirestoreSyncWorker @AssistedInject constructor(
 
     @Inject
     lateinit var firestoreSyncManager: FirestoreSyncManager
+
+    @Inject
+    lateinit var tagRestorer: TagRestorer
+
+    @Inject
+    lateinit var restoreWorkScheduler: RestoreWorkScheduler
 
     /**
      * Gives recently saved articles their lead-image and byline rows once Warg has
@@ -93,7 +100,7 @@ class FirestoreSyncWorker @AssistedInject constructor(
     private suspend fun pullTagChanges() {
         try {
             firestoreSyncManager.pullTagChanges()
-            if (firestoreSyncManager.needsFullTagRestore()) firestoreSyncManager.enqueueTagRestore()
+            if (tagRestorer.needsFullTagRestore()) restoreWorkScheduler.enqueueTagRestore()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -108,7 +115,7 @@ class FirestoreSyncWorker @AssistedInject constructor(
      */
     private suspend fun startLibraryRestoreIfNeeded() {
         try {
-            if (firestoreSyncManager.needsLibraryRestore()) firestoreSyncManager.enqueueLibraryRestore()
+            if (firestoreSyncManager.needsLibraryRestore()) restoreWorkScheduler.enqueueLibraryRestore()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
