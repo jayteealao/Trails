@@ -175,6 +175,17 @@ class FirestoreSyncManager @Inject constructor(
          */
         internal const val CURSOR_LIBRARY_COMPLETE = "library_complete"
 
+        /**
+         * How many library restores read every page but left some article not stored, while
+         * the restore has not completed. At [MAX_INCOMPLETE_RESTORE_PASSES] the library is
+         * marked complete anyway, so an article that never stores does not make every periodic
+         * run read the library again.
+         */
+        internal const val CURSOR_RESTORE_PASSES = "restore_passes"
+
+        /** Full passes with failed articles after which a library restore stops repeating. */
+        internal const val MAX_INCOMPLETE_RESTORE_PASSES = 3L
+
         /** Articles per page of a full tag restore: one merge transaction each. */
         internal const val TAG_RESTORE_PAGE_SIZE = 200
 
@@ -1024,7 +1035,9 @@ class FirestoreSyncManager @Inject constructor(
      * run starts from [CURSOR_RESTORE_POSITION] and moves it down after each page stored with
      * no failed article, so a restore that stopped resumes where it was. An article whose long
      * text could not be read counts as failed. A run that reads every page with no failed
-     * article sets the marker and drops the position.
+     * article sets the marker and drops the position. A run that reads every page with failed
+     * articles counts a pass ([CURSOR_RESTORE_PASSES]); the next run resumes at the position,
+     * and after [MAX_INCOMPLETE_RESTORE_PASSES] such passes the marker is set anyway.
      */
     private suspend fun restoreRemoteArticles(uid: String): SyncRunResult {
         var failedApplies = 0
@@ -1050,9 +1063,20 @@ class FirestoreSyncManager @Inject constructor(
             },
             onUnreadText = { unreadTexts.incrementAndGet() },
         ).exceptionOrNull()
-        if (restoreError == null && failedApplies == 0 && unreadTexts.get() == 0 && !completedBefore) {
-            articleDao.setCursor(SyncCursor(CURSOR_LIBRARY_COMPLETE, System.currentTimeMillis()))
-            articleDao.deleteCursor(CURSOR_RESTORE_POSITION)
+        if (restoreError == null && !completedBefore) {
+            val failures = failedApplies + unreadTexts.get()
+            if (failures == 0) {
+                markLibraryComplete()
+            } else {
+                val passes = (articleDao.getCursor(CURSOR_RESTORE_PASSES) ?: 0L) + 1
+                if (passes >= MAX_INCOMPLETE_RESTORE_PASSES) {
+                    Timber.w("library restore marked complete after %d passes; %d articles still failed", passes, failures)
+                    markLibraryComplete()
+                } else {
+                    articleDao.setCursor(SyncCursor(CURSOR_RESTORE_PASSES, passes))
+                    Timber.w("library restore incomplete: failed=%d pass=%d; the next run resumes at the position", failures, passes)
+                }
+            }
         }
         if (restoreError != null) {
             Timber.e(restoreError, "Failed to restore remote articles")
@@ -1060,6 +1084,13 @@ class FirestoreSyncManager @Inject constructor(
             return SyncRunResult(0, failedApplies, interruptedBy = restoreError)
         }
         return SyncRunResult(0, failedApplies)
+    }
+
+    /** Mark the library restore complete and drop its position and pass count. */
+    private suspend fun markLibraryComplete() {
+        articleDao.setCursor(SyncCursor(CURSOR_LIBRARY_COMPLETE, System.currentTimeMillis()))
+        articleDao.deleteCursor(CURSOR_RESTORE_POSITION)
+        articleDao.deleteCursor(CURSOR_RESTORE_PASSES)
     }
 
     /** Report a run that stopped on [error], as a thrown run did. */
