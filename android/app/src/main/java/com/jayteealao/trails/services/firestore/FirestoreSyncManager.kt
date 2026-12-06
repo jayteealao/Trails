@@ -1247,7 +1247,11 @@ class FirestoreSyncManager @Inject constructor(
      */
     suspend fun needsLibraryRestore(): Boolean {
         if (articleDao.getCursor(CURSOR_LIBRARY_COMPLETE) != null) return false
-        val remote = firestoreBackupService.getRemoteArticleCount().getOrNull() ?: return false
+        val remote = firestoreBackupService.getRemoteArticleCount().getOrNull()
+        if (remote == null) {
+            Timber.w("library restore check skipped: the backend count could not be read")
+            return false
+        }
         val local = articleDao.countAllArticleRows()
         if (local < remote) {
             Timber.d("library restore needed: local=%d remote=%d", local, remote)
@@ -1261,6 +1265,7 @@ class FirestoreSyncManager @Inject constructor(
         return try {
             withRestoreStateGate(uid) {
                 articleDao.setCursor(SyncCursor(CURSOR_LIBRARY_COMPLETE, System.currentTimeMillis()))
+                Timber.d("library restore not needed: local=%d remote=%d; marked complete", local, remote)
                 false
             }
         } catch (e: SyncAbortedException) {
