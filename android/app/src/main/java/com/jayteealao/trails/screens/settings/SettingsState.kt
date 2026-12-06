@@ -19,6 +19,8 @@ data class SettingsState(
     val lastError: String? = null,
     val userEmail: String? = null,
     val isAnonymous: Boolean = false,
+    /** Live articles on this phone, archived ones included. */
+    val articleCount: Int = 0,
     /** Articles skipped after 3 failed sync runs; the failure row shows when above 0. */
     val syncFailureCount: Int = 0,
     val isRetryingFailures: Boolean = false,

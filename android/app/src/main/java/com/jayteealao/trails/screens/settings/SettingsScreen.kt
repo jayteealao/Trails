@@ -242,6 +242,21 @@ internal fun SettingsScreenContent(
             }
         }
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = "Articles on this device")
+            Text(
+                text = "%,d".format(viewStore.state.articleCount),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         SyncFailureRow(
             count = viewStore.state.syncFailureCount,
             isRetrying = viewStore.state.isRetryingFailures,
