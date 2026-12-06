@@ -1022,7 +1022,11 @@ class FirestoreSyncManager @Inject constructor(
         val unreadTexts = AtomicInteger(0)
         val completedBefore = articleDao.getCursor(CURSOR_LIBRARY_COMPLETE) != null
         val resumeFrom = if (completedBefore) null else articleDao.getCursor(CURSOR_RESTORE_POSITION)
-        if (resumeFrom != null) Timber.d("restore resume from=$resumeFrom")
+        when {
+            resumeFrom != null -> Timber.d("restore resume from=$resumeFrom")
+            completedBefore -> Timber.d("restore start from=top (library complete)")
+            else -> Timber.d("restore start from=top (no stored position)")
+        }
         val restoreError = firestoreBackupService.restoreAllArticlesPaginated(
             startAtTimeAdded = resumeFrom,
             onProgress = { current, total ->

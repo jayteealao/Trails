@@ -5,6 +5,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import timber.log.Timber
 import javax.inject.Singleton
 
 /** Starts the library restore and the full tag restore as unique work, one of each at a time. */
@@ -22,6 +23,7 @@ class RestoreWorkScheduler @Inject constructor(
             ExistingWorkPolicy.KEEP,
             TagRestoreWorker.request(),
         )
+        Timber.d("tag restore enqueued (kept if one is already queued)")
     }
 
     /**
@@ -34,6 +36,7 @@ class RestoreWorkScheduler @Inject constructor(
             ExistingWorkPolicy.KEEP,
             FirestoreRestoreWorker.startUpRestoreWork(),
         )
+        Timber.d("library restore enqueued (kept if one is already queued)")
     }
 
     private companion object {
