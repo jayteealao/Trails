@@ -444,7 +444,7 @@ class FirestoreBackupService @Inject constructor(
                     }
                 }
 
-                Timber.d("Paginated restore complete: $fetchedCount articles for user ${user.uid}")
+                Timber.d("Paginated restore complete: $fetchedCount articles")
                 Result.success(Unit)
             } catch (e: CancellationException) {
                 // Re-throw to preserve cooperative structured cancellation.
