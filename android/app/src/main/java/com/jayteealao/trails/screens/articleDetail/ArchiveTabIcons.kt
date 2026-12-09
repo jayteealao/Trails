@@ -70,10 +70,29 @@ object ArchiveTabIcons {
         )
     }
 
+    /**
+     * The mark of a tab whose archive is on its way: an open three-quarter arc, in a 3-unit stroke
+     * so it reads at the 18 dp mark size. The tab turns it.
+     */
+    val LoadingMark: ImageVector by lazy {
+        markIcon("LoadingMark", "M12 3a9 9 0 1 1-9 9")
+    }
+
+    /**
+     * The mark of a tab whose archive failed: a circled "!", a shape apart from the arc, so the
+     * state is never told by colour alone. It does not turn.
+     */
+    val FailedMark: ImageVector by lazy {
+        markIcon("FailedMark", "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 7v6M12 16.5v.5")
+    }
+
     internal fun outlineIcon(name: String, vararg paths: String): ImageVector =
         paths.fold(ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)) { builder, path ->
             builder.outlinePath(path, strokeWidth = 2f)
         }.build()
+
+    private fun markIcon(name: String, path: String): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).outlinePath(path, strokeWidth = 3f).build()
 
     private fun ImageVector.Builder.outlinePath(pathData: String, strokeWidth: Float): ImageVector.Builder =
         addPath(
