@@ -219,7 +219,8 @@ class ArchiveServiceObserveTest {
             userListeners.single().onEvent(userSnapshot(null), null)
             advanceUntilIdle()
             sharedListeners.single().second.onEvent(null, denied)
-            advanceUntilIdle()
+            // Before the backoff ends: no second listener yet.
+            runCurrent()
             assertTrue(emitted.last().isEmpty())
 
             // The server writes canonicalId; the view follows it with no restart.
@@ -264,7 +265,7 @@ class ArchiveServiceObserveTest {
     }
 
     @Test
-    fun `denied shared read emits empty, writes nothing and does not retry`() = runTest(UnconfinedTestDispatcher()) {
+    fun `denied shared read emits empty, writes nothing and listens again after the backoff`() = runTest(UnconfinedTestDispatcher()) {
         val emitted = mutableListOf<Map<String, ArchiveStatus>>()
         val job = launch { service.observeRemoteArchives("item1").toList(emitted) }
         advanceUntilIdle()
@@ -272,12 +273,24 @@ class ArchiveServiceObserveTest {
         userListeners.single().onEvent(userSnapshot("shared1"), null)
         advanceUntilIdle()
         sharedListeners.single().second.onEvent(null, denied)
-        advanceUntilIdle()
+        runCurrent()
 
         assertTrue(emitted.isNotEmpty())
         assertTrue(emitted.last().isEmpty())
-        // One attach only: no re-attach after the denial.
+        // The failed listener is removed, and no new one attaches before the backoff ends.
         assertEquals(listOf("shared1"), sharedIdsAttached())
+        verify(exactly = 1) { sharedRegistrations.getValue("shared1").single().remove() }
+        advanceTimeBy(1_999)
+        runCurrent()
+        assertEquals(listOf("shared1"), sharedIdsAttached())
+
+        // After 2 s a new listener attaches, and the archives the server wrote meanwhile arrive.
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals(listOf("shared1", "shared1"), sharedIdsAttached())
+        sharedListeners.last().second.onEvent(archiveSnapshot("readability", "success"), null)
+        runCurrent()
+        assertEquals("success", emitted.last()["readability"]?.status)
         // The user doc is never written and no subcollection (marker path) is touched.
         verify(exactly = 0) { userArticleDoc.set(any()) }
         verify(exactly = 0) { userArticleDoc.set(any(), any()) }
@@ -294,10 +307,34 @@ class ArchiveServiceObserveTest {
         userListeners.single().onEvent(userSnapshot("shared1"), null)
         advanceUntilIdle()
         sharedListeners.single().second.onEvent(null, unavailable)
-        advanceUntilIdle()
+        runCurrent()
 
         assertTrue(emitted.last().isEmpty())
         assertEquals(1, sharedListeners.size)
+        job.cancel()
+    }
+
+    @Test
+    fun `listener retries back off from 2 s doubling to at most 30 s`() {
+        assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L), (0L..5L).map(::listenerBackoffMs))
+    }
+
+    @Test
+    fun `a status listener error listens again after the backoff`() = runTest(UnconfinedTestDispatcher()) {
+        val emitted = mutableListOf<String?>()
+        val job = launch { service.observeArticleStatus("item1").toList(emitted) }
+        userListeners.single().onEvent(userSnapshot("shared1"), null)
+        advanceUntilIdle()
+        sharedListeners.single().second.onEvent(null, denied)
+        runCurrent()
+        assertEquals(listOf<String?>(null), emitted)
+
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertEquals(2, sharedListeners.size)
+        sharedListeners.last().second.onEvent(statusSnapshot("processing"), null)
+        runCurrent()
+        assertEquals(listOf(null, "processing"), emitted)
         job.cancel()
     }
 

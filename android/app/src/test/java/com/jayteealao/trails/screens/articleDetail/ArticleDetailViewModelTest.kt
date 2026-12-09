@@ -110,6 +110,76 @@ class ArticleDetailViewModelTest {
         coEvery { archiveService.applyWargMetadata(any()) } just Runs
         every { networkMonitor.isOnline } returns online
         every { archiveService.observeArticleStatus(any()) } returns status
+        every { articleRepository.pullRecentTags() } just Runs
+        coEvery { articleRepository.watchRemoteTags(any()) } just Runs
+    }
+
+    // ----- Tags of the open article -----
+
+    @Test
+    fun open_pullsTheNewTags_onOpenAndOnReopen() = runTest(scheduler) {
+        coEvery { articleRepository.getArticleById("t1") } returns
+            Article(itemId = "t1", url = "https://example.com/t1", givenUrl = "https://example.com/t1")
+        val viewModel = buildViewModel()
+        val collectJob: Job = viewModel.state.onEach { }.launchIn(this)
+
+        viewModel.getArticle("t1")
+        advanceUntilIdle()
+        verify(exactly = 1) { articleRepository.pullRecentTags() }
+
+        viewModel.getArticle("t1")
+        advanceUntilIdle()
+        verify(exactly = 2) { articleRepository.pullRecentTags() }
+        collectJob.cancel()
+    }
+
+    @Test
+    fun open_keepsTheTagsOfANewSaveLive_untilAnotherArticleOpens() = runTest(scheduler) {
+        coEvery { articleRepository.getArticleById("new") } returns Article(
+            itemId = "new", url = "https://example.com/new", givenUrl = "https://example.com/new",
+            timeAdded = System.currentTimeMillis(),
+        )
+        coEvery { articleRepository.getArticleById("other") } returns
+            Article(itemId = "other", url = "https://example.com/o", givenUrl = "https://example.com/o")
+        val watching = CompletableDeferred<Unit>()
+        var cancelled = false
+        coEvery { articleRepository.watchRemoteTags("new") } coAnswers {
+            watching.complete(Unit)
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+        val viewModel = buildViewModel()
+        val collectJob: Job = viewModel.state.onEach { }.launchIn(this)
+
+        viewModel.getArticle("new")
+        advanceUntilIdle()
+        assertTrue("the tags of the new save are watched", watching.isCompleted)
+        assertFalse(cancelled)
+
+        viewModel.getArticle("other")
+        advanceUntilIdle()
+        assertTrue("another article ends the watch", cancelled)
+        coVerify(exactly = 0) { articleRepository.watchRemoteTags("other") }
+        collectJob.cancel()
+    }
+
+    @Test
+    fun open_doesNotWatchTheTagsOfAnArticleSavedLongAgo() = runTest(scheduler) {
+        coEvery { articleRepository.getArticleById("old") } returns Article(
+            itemId = "old", url = "https://example.com/old", givenUrl = "https://example.com/old",
+            timeAdded = System.currentTimeMillis() - RECENT_SAVE_WINDOW_MS - 60_000,
+        )
+        val viewModel = buildViewModel()
+        val collectJob: Job = viewModel.state.onEach { }.launchIn(this)
+
+        viewModel.getArticle("old")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { articleRepository.watchRemoteTags(any()) }
+        collectJob.cancel()
     }
 
     @After
