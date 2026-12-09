@@ -35,6 +35,22 @@ fun tabArchiveKeys(
     expected: Collection<String> = emptyList(),
 ): List<String> = (localKeys + remote.filterValues { it.isReady }.keys + expected).distinct()
 
+/** The page copies the Web tab offers when the live page is slow or fails, best first. */
+private val SAVED_COPY_ORDER = listOf(ArchiveType.SINGLEFILE, ArchiveType.MONOLITH, ArchiveType.RENDERED)
+
+/**
+ * The tab of the saved copy of the page: the first ready of SingleFile, Monolith and Rendered,
+ * else the Reader tab when the article [hasText]; null when no copy is ready.
+ */
+fun savedCopyTabIndex(tabs: List<DetailTab>, loads: Map<String, ArchiveTabLoad>, hasText: Boolean): Int? {
+    for (type in SAVED_COPY_ORDER) {
+        if (loads[type.archiveKey] != ArchiveTabLoad.READY) continue
+        val index = tabs.indexOfFirst { it.archiveType == type }
+        if (index >= 0) return index
+    }
+    return if (hasText) READER_TAB_INDEX else null
+}
+
 /** Where the archive of one tab stands, as its tab mark shows it. */
 enum class ArchiveTabLoad {
     /** On the phone: no mark. */

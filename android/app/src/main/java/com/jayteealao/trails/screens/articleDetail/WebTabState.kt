@@ -7,7 +7,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import timber.log.Timber
+
+/** How long a page may load before the Web tab says it is slow and offers the saved copy. */
+const val SLOW_PAGE_MS: Long = 15_000L
 
 /**
  * Why a page did not load on the Web tab.
@@ -110,10 +115,36 @@ class WebTabState(private val articleUrl: String, private var online: Boolean) {
     var followedLink by mutableStateOf(false)
         private set
 
+    /**
+     * The page of [attempt] has loaded for [SLOW_PAGE_MS] and is still loading. It clears when the
+     * page finishes, fails or loads again; it never reloads the page.
+     */
+    var slow by mutableStateOf(false)
+        private set
+
+    /**
+     * Follows the load of [attempt]: while [loading], waits [SLOW_PAGE_MS] and then marks the page
+     * slow, unless the attempt changed or failed meanwhile; once not loading, clears the mark.
+     * The caller runs it again each time the loading state changes, cancelling the last run.
+     */
+    suspend fun watchLoad(attempt: Int, loading: Boolean) {
+        if (attempt != this.attempt) return
+        if (!loading) {
+            slow = false
+            return
+        }
+        delay(SLOW_PAGE_MS)
+        if (attempt == this.attempt && failure == null && !slow) {
+            slow = true
+            Timber.i("web_tab slow: still loading after %d ms, site=%s", SLOW_PAGE_MS, siteOf(url))
+        }
+    }
+
     /** Takes a failure of [attempt]. One of an older attempt, or a second one, changes nothing. */
     fun report(attempt: Int, failure: WebFailure, followedLink: Boolean = false) {
         if (attempt != this.attempt || this.failure != null) return
         this.failure = failure.copy(kind = kindNow(failure.kind))
+        slow = false
         if (followedLink) this.followedLink = true
     }
 
@@ -146,6 +177,7 @@ class WebTabState(private val articleUrl: String, private var online: Boolean) {
     private fun load(url: String) {
         this.url = url
         failure = null
+        slow = false
         attempt++
     }
 

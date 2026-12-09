@@ -82,7 +82,8 @@ private val TitleStyle = TextStyle(
 
 /**
  * What an empty, failed or no-match screen says in place of its content: an icon, a title, an
- * optional line and the ways out. The words carry the state, so the icon has no description, and
+ * optional line and the ways out. [topOffset] sets its distance from the top; by default it is
+ * 64 dp, less on a short area. The words carry the state, so the icon has no description, and
  * the error colour is on the icon only. The words are one polite live region; [actions] are
  * outside it, so a screen reader reaches each button on its own. The notice scrolls, so a large
  * font or a short window hides nothing.
@@ -96,10 +97,11 @@ fun Notice(
     modifier: Modifier = Modifier,
     isError: Boolean = false,
     actions: List<NoticeAction> = emptyList(),
+    topOffset: Dp? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(modifier) {
-        val topOffset = minOf(TOP_OFFSET, noticeTopOffset(maxHeight))
+        val topOffset = topOffset ?: minOf(TOP_OFFSET, noticeTopOffset(maxHeight))
         Column(
             modifier = Modifier
                 .fillMaxWidth()
