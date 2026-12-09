@@ -6,7 +6,17 @@ import android.annotation.SuppressLint
 import android.webkit.WebSettings
 import android.content.ActivityNotFoundException
 import android.content.res.Configuration
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -33,12 +43,17 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -202,6 +217,7 @@ fun ArticleDetailContent(
             ArticleDetailTabRow(
                 selectedTabIndex = state.selectedTabIndex,
                 tabs = tabs,
+                loads = state.archiveTabLoads,
                 onTabSelected = onTabSelected,
             )
         }
@@ -385,6 +401,52 @@ private fun ArticleDetailTabRowDarkPreview() {
 private val PREVIEW_ALL_ARCHIVE_KEYS =
     listOf("singlefile", "monolith", "readability", "markdown", "rendered", "ai_markdown")
 
+/** A new save: Readability is in, SingleFile failed, the rest are on their way. */
+private val PREVIEW_MIXED_LOADS = mapOf(
+    "readability" to ArchiveTabLoad.READY,
+    "ai_markdown" to ArchiveTabLoad.LOADING,
+    "markdown" to ArchiveTabLoad.LOADING,
+    "singlefile" to ArchiveTabLoad.FAILED,
+    "monolith" to ArchiveTabLoad.LOADING,
+    "rendered" to ArchiveTabLoad.LOADING,
+)
+
+@Preview(name = "Tab row • marks • light", showBackground = true, widthDp = 375)
+@Composable
+private fun ArticleDetailTabRowMarksLightPreview() {
+    TrailsTheme(darkTheme = false) {
+        ArticleDetailTabRow(selectedTabIndex = READER_TAB_INDEX, tabs = detailTabsFor(PREVIEW_ALL_ARCHIVE_KEYS), loads = PREVIEW_MIXED_LOADS)
+    }
+}
+
+@Preview(
+    name = "Tab row • marks • dark",
+    showBackground = true,
+    widthDp = 375,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun ArticleDetailTabRowMarksDarkPreview() {
+    TrailsTheme(darkTheme = true) {
+        ArticleDetailTabRow(selectedTabIndex = 5, tabs = detailTabsFor(PREVIEW_ALL_ARCHIVE_KEYS), loads = PREVIEW_MIXED_LOADS)
+    }
+}
+
+/** Worst case: every tab at a large font, offline, one failed and the rest waiting. */
+@Preview(name = "Tab row • marks • worst", showBackground = true, widthDp = 360, fontScale = 2f)
+@Composable
+private fun ArticleDetailTabRowMarksWorstPreview() {
+    TrailsTheme(darkTheme = false) {
+        ArticleDetailTabRow(
+            selectedTabIndex = WEB_TAB_INDEX,
+            tabs = detailTabsFor(PREVIEW_ALL_ARCHIVE_KEYS),
+            loads = PREVIEW_ALL_ARCHIVE_KEYS.associateWith {
+                if (it == "singlefile") ArchiveTabLoad.FAILED else ArchiveTabLoad.WAITING
+            },
+        )
+    }
+}
+
 /** A Reader body on the theme's background, as the article screen draws it. */
 @Composable
 private fun ReaderBodyPreview(body: ReaderBody, darkTheme: Boolean = false) {
@@ -490,13 +552,15 @@ private fun ReaderWaitingTabletPreview() {
 /**
  * The bottom row of the article detail screen: one labelled tab per entry of [tabs], on the
  * surface with a hairline above. It scrolls when the tabs do not fit; the selected tab is in
- * the accent with a 3 dp underline.
+ * the accent with a 3 dp underline. An archive tab carries the mark of its entry in [loads]:
+ * none when ready (or absent), the turning arc while loading or waiting, the circled "!" when failed.
  */
 @Composable
 fun ArticleDetailTabRow(
     modifier: Modifier = Modifier,
     selectedTabIndex: Int = WEB_TAB_INDEX,
     tabs: List<DetailTab> = detailTabsFor(emptyList()),
+    loads: Map<String, ArchiveTabLoad> = emptyMap(),
     onTabSelected: (Int) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
@@ -523,6 +587,7 @@ fun ArticleDetailTabRow(
                 ArticleDetailTab(
                     tab = tab,
                     selected = selectedTabIndex == index,
+                    load = tab.archiveType?.let { loads[it.archiveKey] } ?: ArchiveTabLoad.READY,
                     onClick = { onTabSelected(index) },
                 )
             }
@@ -530,25 +595,105 @@ fun ArticleDetailTabRow(
     }
 }
 
-/** One tab: a 24 dp outline icon over a one-line label; the label is the tab's accessible name. */
+/** The accessible name of a tab: its label, then the state of its archive when it is not ready. */
+internal fun tabAccessibleName(label: String, load: ArchiveTabLoad): String = when (load) {
+    ArchiveTabLoad.READY -> label
+    ArchiveTabLoad.LOADING -> "$label, loading"
+    ArchiveTabLoad.WAITING -> "$label, waiting for connection"
+    ArchiveTabLoad.FAILED -> "$label, failed"
+}
+
+/** The size of a tab mark (`size-icon-sm`) and its offset from the tab's top-end corner (`space-2`). */
+private val TAB_MARK_SIZE = 18.dp
+private val TAB_MARK_OFFSET = 8.dp
+
+/** The time of one turn of the loading arc, and of the mark's fade when its archive lands. */
+private const val TAB_MARK_TURN_MS = 1_000
+private const val TAB_MARK_FADE_MS = 150
+
+/**
+ * One tab: a 24 dp outline icon over a one-line label. Its accessible name is the label and, for
+ * an archive not ready, its state ([tabAccessibleName]). The mark of [load] lies over the
+ * top-end corner and takes no width; a loading or waiting tab dims its icon to 60 %.
+ */
 @Composable
-private fun ArticleDetailTab(tab: DetailTab, selected: Boolean, onClick: () -> Unit) {
-    Tab(
-        selected = selected,
-        onClick = onClick,
-        modifier = Modifier.height(64.dp),
-        selectedContentColor = MaterialTheme.colorScheme.primary,
-        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Icon(tab.icon, contentDescription = null, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = tab.label,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
+private fun ArticleDetailTab(tab: DetailTab, selected: Boolean, load: ArchiveTabLoad, onClick: () -> Unit) {
+    val iconAlpha by animateFloatAsState(
+        targetValue = if (load == ArchiveTabLoad.LOADING || load == ArchiveTabLoad.WAITING) 0.6f else 1f,
+        animationSpec = tween(TAB_MARK_FADE_MS),
+        label = "tabIconAlpha",
+    )
+    Box {
+        Tab(
+            selected = selected,
+            onClick = onClick,
+            modifier = Modifier
+                .height(64.dp)
+                // A ready tab is named by its label; any other state is named with the label.
+                .then(
+                    if (load == ArchiveTabLoad.READY) Modifier
+                    else Modifier.semantics { contentDescription = tabAccessibleName(tab.label, load) }
+                ),
+            selectedContentColor = MaterialTheme.colorScheme.primary,
+            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
+            Icon(tab.icon, contentDescription = null, modifier = Modifier.size(24.dp).alpha(iconAlpha))
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = tab.label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        AnimatedVisibility(
+            visible = load != ArchiveTabLoad.READY,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = TAB_MARK_OFFSET, end = TAB_MARK_OFFSET),
+            enter = fadeIn(tween(TAB_MARK_FADE_MS)),
+            exit = fadeOut(tween(TAB_MARK_FADE_MS)),
+        ) {
+            TabMark(failed = load == ArchiveTabLoad.FAILED)
+        }
+    }
+}
+
+/**
+ * The mark of a tab: the circled "!" in the error colour when [failed], else the open arc in the
+ * secondary text colour, turning once a second; it holds still when the system turns animations off.
+ */
+@Composable
+private fun TabMark(failed: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    if (failed) {
+        Icon(ArchiveTabIcons.FailedMark, contentDescription = null, tint = colors.error, modifier = Modifier.size(TAB_MARK_SIZE))
+        return
+    }
+    val turning = !rememberAnimationsOff()
+    val angle = if (turning) {
+        rememberInfiniteTransition(label = "tabMark").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(TAB_MARK_TURN_MS, easing = LinearEasing)),
+            label = "tabMarkTurn",
+        ).value
+    } else {
+        0f
+    }
+    Icon(
+        ArchiveTabIcons.LoadingMark,
+        contentDescription = null,
+        tint = colors.onSurfaceVariant,
+        modifier = Modifier.size(TAB_MARK_SIZE).graphicsLayer { rotationZ = angle },
+    )
+}
+
+/** Whether the system turned animations off (the animator duration scale is 0): reduced motion. */
+@Composable
+private fun rememberAnimationsOff(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
 }
 
