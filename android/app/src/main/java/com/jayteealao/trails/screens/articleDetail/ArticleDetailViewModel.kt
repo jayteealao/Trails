@@ -163,12 +163,23 @@ class ArticleDetailViewModel @Inject constructor(
     // Tartlet Store implementation - Consolidated state
     private val _state = combine(articleGroupFlow, archiveGroupFlow, noticeGroupFlow, _downloadStates) { ag, arc, ng, downloads ->
         val localKeys = arc.localArchives.map { it.archiveKey }.toSet()
-        val tabKeys = tabArchiveKeys(localKeys, arc.remoteArchives)
+        // Every archive the article will get has a tab from the save on, each with its state.
+        val loads = archiveTabLoads(
+            localKeys = localKeys,
+            remote = arc.remoteArchives,
+            downloads = downloads,
+            status = ng.articleStatus,
+            online = ng.online,
+            savedAtMs = ag.article?.timeAdded ?: 0L,
+            nowMs = System.currentTimeMillis(),
+        )
+        val tabKeys = loads.keys.toList()
         val pending = tabKeys.filterNot { it in localKeys }.toSet()
         ArticleDetailState(
             tabArchiveKeys = tabKeys,
             pendingArchiveKeys = pending,
             failedArchiveKeys = pending.filter { downloads[it] == ArchiveDownload.FAILED }.toSet(),
+            archiveTabLoads = loads,
             article = ag.article,
             selectedTabIndex = ag.selectedTabIndex,
             useFreedium = ag.useFreedium,
@@ -325,7 +336,7 @@ class ArticleDetailViewModel @Inject constructor(
             val existingArchives = localArchiveDao.getArchivesForArticle(itemId)
             if (existingArchives.isNotEmpty()) {
                 Timber.d("loadArchives($itemId) — ${existingArchives.size} local archives, showing immediately")
-                keepSelectionOnItsArchive(tabArchiveKeys(existingArchives.map { it.archiveKey }, _remoteArchives.value))
+                keepSelectionOnItsArchive(tabKeysWith(local = existingArchives.map { it.archiveKey }))
                 _localArchives.value = existingArchives
             }
 
@@ -361,6 +372,8 @@ class ArticleDetailViewModel @Inject constructor(
             launch {
                 archiveService.observeArticleStatus(itemId).collect { status ->
                     retries.onStatus(itemId, status)
+                    // The status decides which kinds are still expected, so the tabs can change.
+                    keepSelectionOnItsArchive(tabKeysWith(status = status))
                     _articleStatus.value = status
                 }
             }
@@ -403,7 +416,7 @@ class ArticleDetailViewModel @Inject constructor(
                     }
                     val selected = selectedArchiveType()
                     val wasLocal = selected != null && _localArchives.value.any { it.archiveKey == selected.archiveKey }
-                    keepSelectionOnItsArchive(tabArchiveKeys(archives.map { it.archiveKey }, _remoteArchives.value))
+                    keepSelectionOnItsArchive(tabKeysWith(local = archives.map { it.archiveKey }))
                     _localArchives.value = archives
                     // The selected tab was waiting for its archive, and the download landed.
                     if (selected != null && !wasLocal && selectedArchiveType() == selected &&
@@ -418,7 +431,7 @@ class ArticleDetailViewModel @Inject constructor(
                 Timber.d("loadArchives($itemId) — remote observer started")
                 archiveService.observeRemoteArchives(itemId).collect { remoteMap ->
                     Timber.d("loadArchives($itemId) — remote emit: ${remoteMap.size} archives")
-                    keepSelectionOnItsArchive(tabArchiveKeys(_localArchives.value.map { it.archiveKey }, remoteMap))
+                    keepSelectionOnItsArchive(tabKeysWith(remote = remoteMap))
                     _remoteArchives.value = remoteMap
 
                     if (remoteMap.isNotEmpty()) {
@@ -543,9 +556,21 @@ class ArticleDetailViewModel @Inject constructor(
         }
     }
 
-    /** The archive types that have a tab, in tab order: on the phone, or on their way to it. */
-    fun getAvailableArchiveTypes(): List<ArchiveType> =
-        archiveTypesOf(tabArchiveKeys(_localArchives.value.map { it.archiveKey }, _remoteArchives.value))
+    /** The archive types that have a tab, in tab order: on the phone, on their way, or expected. */
+    fun getAvailableArchiveTypes(): List<ArchiveType> = archiveTypesOf(tabKeysWith())
+
+    /**
+     * The archive keys that have a tab, from the current local archives, server map and status,
+     * with any of the three replaced by a value that is about to be published.
+     */
+    private fun tabKeysWith(
+        local: List<String> = _localArchives.value.map { it.archiveKey },
+        remote: Map<String, ArchiveStatus> = _remoteArchives.value,
+        status: String? = _articleStatus.value,
+    ): List<String> {
+        val savedAt = _article.value?.timeAdded ?: 0L
+        return tabArchiveKeys(local, remote, expectedArchiveKeys(remote, status, savedAt, System.currentTimeMillis()))
+    }
 
     private fun archiveTypesOf(tabKeys: List<String>): List<ArchiveType> =
         detailTabsFor(tabKeys).mapNotNull { it.archiveType }
