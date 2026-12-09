@@ -65,6 +65,22 @@ private data class NoticeGroup(
     fun retryOf(itemId: String?): ArchiveRetryState = retries[itemId]?.retry ?: ArchiveRetryState.Idle
 }
 
+/**
+ * How long after a save the article screen keeps the article's tags live, and expects every
+ * archive kind while the server has written no status: 15 minutes.
+ */
+internal const val RECENT_SAVE_WINDOW_MS: Long = 15L * 60 * 1000
+
+/**
+ * Whether an article saved at [timeAdded] (milliseconds, or seconds for old rows; 0 when not
+ * known) was saved within [RECENT_SAVE_WINDOW_MS] of [now].
+ */
+internal fun savedRecently(timeAdded: Long, now: Long): Boolean {
+    if (timeAdded <= 0) return false
+    val addedMillis = if (timeAdded < 100_000_000_000L) timeAdded * 1000 else timeAdded
+    return now - addedMillis <= RECENT_SAVE_WINDOW_MS
+}
+
 /** What the last read of the ranked local text archives found. */
 private enum class LocalText { NONE, READABLE, BLANK, UNREADABLE }
 
@@ -185,6 +201,8 @@ class ArticleDetailViewModel @Inject constructor(
     // Actions
     fun getArticle(itemId: String) {
         retries.onReopen(itemId)
+        // Tags the backend wrote since the last sync show now, not at the next sync run.
+        articleRepository.pullRecentTags()
 
         // The same article opens again: read the stored text once more, so a better source
         // that arrived while it was open shows now. Keep a running observer.
@@ -309,6 +327,21 @@ class ArticleDetailViewModel @Inject constructor(
                 Timber.d("loadArchives($itemId) — ${existingArchives.size} local archives, showing immediately")
                 keepSelectionOnItsArchive(tabArchiveKeys(existingArchives.map { it.archiveKey }, _remoteArchives.value))
                 _localArchives.value = existingArchives
+            }
+
+            // A new save gets its tags while it is open: keep them live from the backend until
+            // the screen moves on (this job ends with the screen or another article).
+            val timeAdded = _article.value?.takeIf { it.itemId == itemId }?.timeAdded ?: 0L
+            if (savedRecently(timeAdded, System.currentTimeMillis())) {
+                launch {
+                    try {
+                        articleRepository.watchRemoteTags(itemId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.e(e, "loadArchives($itemId) — tag listener failed")
+                    }
+                }
             }
 
             // Syncing while a text archive downloads; a large archive never holds the Reader.
