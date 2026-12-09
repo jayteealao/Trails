@@ -60,6 +60,7 @@ class ArticleListViewModelTest {
         Dispatchers.setMain(testDispatcher)
 
         every { articleRepository.synchronize() } returns Unit
+        every { articleRepository.pullRecentTags() } returns Unit
         every { articleRepository.isSyncing } returns flowOf(false)
         every { articleRepository.pockets() } answers { TestPagingSource() }
         every { articleRepository.favoritePockets() } answers { TestPagingSource() }
@@ -117,6 +118,22 @@ class ArticleListViewModelTest {
         syncing.value = false
         advanceUntilIdle()
         assertFalse(viewModel.state.value.databaseSync)
+    }
+
+    @Test
+    fun `opening the list pulls the new tags once`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        ArticleListViewModel(
+            articleRepository = articleRepository,
+            libraryStatus = libraryStatus,
+            unfurlers = { unfurler },
+            ioDispatcher = dispatcher,
+            networkMonitor = mockk<NetworkMonitor> { every { isOnline } returns flowOf(true) },
+        )
+        advanceUntilIdle()
+
+        io.mockk.verify(exactly = 1) { articleRepository.pullRecentTags() }
     }
 
     /** A ViewModel on [dispatcher], and every event it sends. */
