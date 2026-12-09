@@ -30,6 +30,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -73,6 +75,10 @@ data class TagPullResult(
  */
 internal fun syncConstraints(): Constraints =
     Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+/** The wait before the [attempt]th new tag listener: 2 s, doubling, at most 30 s. */
+internal fun tagListenerBackoffMs(attempt: Long): Long =
+    (2_000L shl attempt.coerceIn(0L, 4L).toInt()).coerceAtMost(30_000L)
 
 /**
  * Manages bidirectional sync between local Room database and Firestore
@@ -1267,6 +1273,23 @@ class FirestoreSyncManager @Inject constructor(
         } catch (e: SyncAbortedException) {
             Timber.w(e, "tag merge of %s stopped", itemId)
         }
+    }
+
+    /**
+     * Keep the tags of one article ([itemId]) live while the caller collects: each snapshot of
+     * its backend tag docs is stored through [applyRemoteTags]. A listener error (a read denied
+     * before the article reached the backend, a dropped connection) listens again after
+     * [tagListenerBackoffMs]. It returns only when the caller is cancelled.
+     */
+    suspend fun observeAndApplyTags(itemId: String) {
+        firestoreBackupService.observeArticleTags(itemId)
+            .retryWhen { cause, attempt ->
+                if (cause is CancellationException) return@retryWhen false
+                Timber.w(cause, "tag listener of %s failed; listening again", itemId)
+                delay(tagListenerBackoffMs(attempt))
+                true
+            }
+            .collect { rows -> applyRemoteTags(itemId, rows) }
     }
 
     /**
