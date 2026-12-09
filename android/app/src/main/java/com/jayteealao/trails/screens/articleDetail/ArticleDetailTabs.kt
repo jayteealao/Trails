@@ -1,6 +1,7 @@
 package com.jayteealao.trails.screens.articleDetail
 
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.jayteealao.trails.data.archive.ArchiveDownload
 import com.jayteealao.trails.data.archive.ArchiveStatus
 import com.jayteealao.trails.data.archive.ArchiveType
 
@@ -23,9 +24,89 @@ fun detailTabsFor(archiveKeys: Collection<String>): List<DetailTab> =
     ) + ArchiveType.inTabOrder(archiveKeys).map { DetailTab(it.displayName, it.icon, it) }
 
 /**
- * The archive keys that have a tab: each archive on the phone, and each archive that is ready on
- * the server and so is on its way to the phone. A tab whose archive is still on its way shows
- * that it is loading, so the person sees which tabs are coming.
+ * The archive keys that have a tab: each archive on the phone, each archive that is ready on
+ * the server and so is on its way to the phone, and each kind [expected] while its run is open
+ * ([expectedArchiveKeys]). A tab whose archive is still on its way shows that it is loading, so
+ * the person sees which tabs are coming.
  */
-fun tabArchiveKeys(localKeys: Collection<String>, remote: Map<String, ArchiveStatus>): List<String> =
-    (localKeys + remote.filterValues { it.isReady }.keys).distinct()
+fun tabArchiveKeys(
+    localKeys: Collection<String>,
+    remote: Map<String, ArchiveStatus>,
+    expected: Collection<String> = emptyList(),
+): List<String> = (localKeys + remote.filterValues { it.isReady }.keys + expected).distinct()
+
+/** Where the archive of one tab stands, as its tab mark shows it. */
+enum class ArchiveTabLoad {
+    /** On the phone: no mark. */
+    READY,
+
+    /** Being made on the server or downloading to the phone: the turning arc. */
+    LOADING,
+
+    /** On its way, but the phone is offline: the arc, read out as "waiting for connection". */
+    WAITING,
+
+    /** The run ended without it, or its download failed: the circled "!". */
+    FAILED,
+}
+
+/** The statuses of a run that is still making archives. */
+private val OPEN_RUN_STATUSES = setOf("pending", "processing")
+
+/** The statuses of a run that ended with some archive missing. */
+private val FAILED_RUN_STATUSES = setOf("partial", "failed", "abandoned")
+
+/**
+ * The archive kinds the article will get, besides the ones it has ([tabArchiveKeys]), so their tabs
+ * show from the moment of saving and stay put while the archives arrive:
+ * - every kind of [ArchiveType.TAB_ORDER] while the run is open: [status] `pending` or
+ *   `processing`, or no status yet and the article saved within [RECENT_SAVE_WINDOW_MS];
+ * - every kind with an entry on the server ([remote]), ready or not, once the run is `complete`:
+ *   a kind the run did not make drops out;
+ * - every kind of [ArchiveType.TAB_ORDER] once the run ended `partial`, `failed` or `abandoned`,
+ *   for an article saved within [WAITING_CAP_MILLIS], so the tabs it showed stay as failed;
+ *   an older article keeps only the kinds with an entry.
+ * An old article with no status expects nothing, so the library never shows loading tabs.
+ */
+fun expectedArchiveKeys(
+    remote: Map<String, ArchiveStatus>,
+    status: String?,
+    savedAtMs: Long,
+    nowMs: Long,
+): List<String> {
+    val all = ArchiveType.TAB_ORDER.map { it.archiveKey }
+    val withEntry = ArchiveType.inTabOrder(remote.keys).map { it.archiveKey }
+    return when {
+        status in OPEN_RUN_STATUSES -> all
+        status == null -> if (savedRecently(savedAtMs, nowMs)) all else emptyList()
+        status in FAILED_RUN_STATUSES -> if (savedLongAgo(savedAtMs, nowMs)) withEntry else all
+        else -> withEntry
+    }
+}
+
+/**
+ * The state of each archive tab ([tabArchiveKeys] over [localKeys], [remote] and the expected kinds):
+ * on the phone → [ArchiveTabLoad.READY]; its download failed → [ArchiveTabLoad.FAILED]; not ready
+ * on the server once the run ended `partial`, `failed` or `abandoned` → [ArchiveTabLoad.FAILED];
+ * else on its way → [ArchiveTabLoad.LOADING], or [ArchiveTabLoad.WAITING] while not [online].
+ */
+fun archiveTabLoads(
+    localKeys: Collection<String>,
+    remote: Map<String, ArchiveStatus>,
+    downloads: Map<String, ArchiveDownload>,
+    status: String?,
+    online: Boolean,
+    savedAtMs: Long,
+    nowMs: Long,
+): Map<String, ArchiveTabLoad> {
+    val expected = expectedArchiveKeys(remote, status, savedAtMs, nowMs)
+    return tabArchiveKeys(localKeys, remote, expected).associateWith { key ->
+        when {
+            key in localKeys -> ArchiveTabLoad.READY
+            downloads[key] == ArchiveDownload.FAILED -> ArchiveTabLoad.FAILED
+            status in FAILED_RUN_STATUSES && remote[key]?.isReady != true -> ArchiveTabLoad.FAILED
+            !online -> ArchiveTabLoad.WAITING
+            else -> ArchiveTabLoad.LOADING
+        }
+    }
+}
