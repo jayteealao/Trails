@@ -125,6 +125,12 @@ body { margin: 0; font-family: var(--font-body); font-size: var(--text-md); line
 .archive-tab-row__tab[aria-selected="true"] { color: var(--accent); }
 .archive-tab-row__tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: var(--radius-xs) var(--radius-xs) 0 0; background: var(--accent); }
 .archive-tab-row__label { white-space: nowrap; }
+/* marks=shown: a tab whose archive is on its way carries a turning mark at its top corner; a failed one an error mark of another shape (not colour alone). The accessible name of the tab says the state. */
+.archive-tab-row__mark { position: absolute; top: var(--space-2); right: var(--space-2); width: var(--size-icon-sm); height: var(--size-icon-sm); color: var(--text-secondary); animation: archive-tab-row-turn 1s linear infinite; }
+.archive-tab-row__mark--failed { color: var(--error); animation: none; }
+.archive-tab-row__tab[data-load="loading"] > .icon, .archive-tab-row__tab[data-load="waiting"] > .icon { opacity: 0.6; }
+@keyframes archive-tab-row-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .archive-tab-row__mark { animation: none; } }
 
 /* ---------- reader-text (ArticleMarkdown: 16dp gutter (D-006) and a Read-mode heading scale (D-005) over the renderer defaults) ---------- */
 .reader-text { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) var(--space-4); color: var(--text); font: var(--weight-regular) var(--text-md)/var(--leading-body) var(--font-body); overflow-wrap: anywhere; }
@@ -222,6 +228,8 @@ body { margin: 0; font-family: var(--font-body); font-size: var(--text-md); line
 /* ---------- web-view: the Web tab (the page itself is the site's own) ---------- */
 .web-view { flex: 1; min-height: 0; overflow: auto; background: var(--ground); color: var(--text); }
 .web-view__bar { height: var(--space-1); width: 45%; background: var(--accent); }
+/* load=slow: the bar keeps running and a quiet notice offers the saved copy; the page keeps loading behind it. */
+.web-view[data-variant~="load=slow"] .notice { padding-top: var(--space-6); }
 .web-view h1, .web-view p { margin: var(--space-4); overflow-wrap: anywhere; }
 .web-view h1 { font-size: var(--text-xl); line-height: var(--leading-tight); }
 .web-view .notice__title, .web-view .notice__text { margin: 0 auto var(--space-2); }
