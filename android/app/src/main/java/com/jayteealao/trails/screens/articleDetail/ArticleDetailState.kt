@@ -21,6 +21,8 @@ data class ArticleDetailState(
     val pendingArchiveKeys: Set<String> = emptySet(),
     /** The pending tab archives whose download failed. */
     val failedArchiveKeys: Set<String> = emptySet(),
+    /** Where the archive of each archive tab stands, keyed like [tabArchiveKeys]. */
+    val archiveTabLoads: Map<String, ArchiveTabLoad> = emptyMap(),
     /** A text archive is downloading to the phone; a heavy download does not count. */
     val textDownloading: Boolean = false,
     val textSource: String = "",
