@@ -181,6 +181,8 @@ class ArticleListViewModel @Inject constructor(
     init {
         viewModelScope.launch(ioDispatcher) {
             articleRepository.synchronize() //TODO: remove to activity
+            // Tags the backend wrote while the app was closed show now, not at the next sync run.
+            articleRepository.pullRecentTags()
         }
 
         viewModelScope.launch {
