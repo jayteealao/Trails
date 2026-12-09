@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -71,6 +72,10 @@ internal const val STALLED_RUN_MS = 45L * 60 * 1000
 private const val PROCESSING_STATUS = "processing"
 /** What a dead run reads as: a failure the server runs again. */
 private const val STALLED_RUN_STATUS = "failed"
+
+/** The wait before the [attempt]th new listener after an error: 2 s, doubling, at most 30 s. */
+internal fun listenerBackoffMs(attempt: Long): Long =
+    (2_000L shl attempt.coerceIn(0L, 4L).toInt()).coerceAtMost(30_000L)
 
 private const val MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024 // 50MB
 private const val THUMBNAIL_SIZE = 160
@@ -175,8 +180,10 @@ class ArchiveService @Inject constructor(
 
     /**
      * Snapshot listener on articles/{sharedId}. Any error, a denied read
-     * included, logs and emits an empty map: the app writes nothing and does not
-     * retry. A missing doc also emits an empty map.
+     * included (the read is denied until the server links the user's article),
+     * logs and emits an empty map, then listens again after [listenerBackoffMs]
+     * while the caller collects: a Firestore listener sends nothing after an
+     * error. A missing doc also emits an empty map.
      */
     private fun observeSharedArchives(
         itemId: String,
@@ -188,6 +195,7 @@ class ArchiveService @Inject constructor(
                 if (error != null) {
                     Timber.e(error, "observeRemoteArchives($itemId) — shared id $sharedId listener error (${error.code}), emitting empty")
                     trySend(emptyMap())
+                    close(error)
                     return@addSnapshotListener
                 }
                 if (snapshot == null || !snapshot.exists()) {
@@ -211,7 +219,7 @@ class ArchiveService @Inject constructor(
             Timber.d("observeRemoteArchives($itemId) — listener on shared id $sharedId removed")
             registration.remove()
         }
-    }
+    }.retryAfterListenerError("observeRemoteArchives($itemId)")
 
     /**
      * Live status of the shared article that the user's article [itemId] is linked to, following
@@ -229,7 +237,8 @@ class ArchiveService @Inject constructor(
             .distinctUntilChanged()
 
     /**
-     * Snapshot listener on the `status` of articles/{sharedId}; any error logs and sends null.
+     * Snapshot listener on the `status` of articles/{sharedId}; any error logs and sends null,
+     * then listens again after [listenerBackoffMs] while the caller collects.
      * A run stored as `processing` that started more than [STALLED_RUN_MS] ago has died, as the
      * server's status rule says, so it reads as `failed` from then on, and can be retried.
      */
@@ -240,12 +249,13 @@ class ArchiveService @Inject constructor(
                 if (error != null) {
                     Timber.e(error, "observeArticleStatus($itemId) — shared id $sharedId listener error (${error.code}), no status")
                     trySend(null)
+                    close(error)
                     return@addSnapshotListener
                 }
                 trySend(snapshot?.takeIf { it.exists() }?.let(::storedStatusOf))
             }
         awaitClose { registration.remove() }
-    }.transformLatest { stored ->
+    }.retryAfterListenerError("observeArticleStatus($itemId)").transformLatest { stored ->
         val startedAt = stored?.processingStartedAtMs
         if (stored?.status != PROCESSING_STATUS || startedAt == null) {
             emit(stored?.status)
@@ -267,6 +277,15 @@ class ArchiveService @Inject constructor(
     )
 
     private data class StoredStatus(val status: String?, val processingStartedAtMs: Long?)
+
+    /** Listen again after a listener error, waiting [listenerBackoffMs], until the caller stops collecting. */
+    private fun <T> Flow<T>.retryAfterListenerError(name: String): Flow<T> = retryWhen { cause, attempt ->
+        if (cause is CancellationException) return@retryWhen false
+        val wait = listenerBackoffMs(attempt)
+        Timber.d("$name — listening again in ${wait}ms (attempt ${attempt + 1})")
+        delay(wait)
+        true
+    }
 
     // ── b) Download archive from GCS → store locally ────────────────────
 
