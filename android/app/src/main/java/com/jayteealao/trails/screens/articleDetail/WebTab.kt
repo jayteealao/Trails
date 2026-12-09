@@ -9,6 +9,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,7 @@ import com.jayteealao.trails.screens.components.NoticeAction
 import com.jayteealao.trails.screens.components.NoticeActionStyle
 import com.jayteealao.trails.screens.components.TRY_AGAIN
 import com.jayteealao.trails.screens.theme.TrailsTheme
+import timber.log.Timber
 
 /** Tells [tab] why the page of [attempt] did not load; a failing part of a page is ignored. */
 private class WebTabClient(
@@ -74,15 +76,20 @@ private class WebTabClient(
         if (!pageStarted || isSamePage(url, pageUrl)) report(WebFailureKind.CERTIFICATE, url)
     }
 
-    private fun report(kind: WebFailureKind, url: String) =
+    private fun report(kind: WebFailureKind, url: String) {
+        Timber.w("web_tab failure: kind=%s site=%s attempt=%d", kind, siteOf(url), attempt)
         tab.report(attempt, WebFailure(kind, url), followedLink)
+    }
 }
 
 /**
- * The web page at [url]. When it does not load, a notice that says why takes its place.
+ * The web page at [url]. When it does not load, a notice that says why takes its place. A page
+ * still loading after [SLOW_PAGE_MS] keeps loading under a quiet notice that says it is slow and,
+ * when a saved copy is ready, offers it.
  *
  * @param online the phone can reach the internet.
  * @param onOpenInBrowser opens the address that did not load in a browser.
+ * @param onOpenSavedCopy opens the saved copy of the page; null when none is ready.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -91,6 +98,7 @@ fun ArticleWebView(
     modifier: Modifier = Modifier,
     online: Boolean = true,
     onOpenInBrowser: (String) -> Unit = {},
+    onOpenSavedCopy: (() -> Unit)? = null,
 ) {
     val tab = remember(url) { WebTabState(url, online) }
     LaunchedEffect(tab, online) { tab.onOnlineChanged(online) }
@@ -104,6 +112,7 @@ fun ArticleWebView(
             onRetry = tab::retry,
             onOpenInBrowser = { onOpenInBrowser(failure.url) },
             onBack = tab::backToArticle,
+            onOpenSavedCopy = onOpenSavedCopy.takeIf { !tab.followedLink },
             modifier = modifier.fillMaxSize(),
         )
     } else {
@@ -112,21 +121,32 @@ fun ArticleWebView(
             val webViewState = rememberWebViewState(url = tab.url)
             val client = remember { WebTabClient(tab, tab.attempt, tab.url) }
             val loadingState = webViewState.loadingState
+            val loading = loadingState !is LoadingState.Finished
+            // Only reads the loading state: the timer never reloads the page.
+            LaunchedEffect(tab, tab.attempt, loading) { tab.watchLoad(tab.attempt, loading) }
             Column(modifier = modifier) {
                 if (loadingState is LoadingState.Loading) WebTabProgress(loadingState.progress)
-                WebView(
-                    state = webViewState,
-                    modifier = Modifier.fillMaxSize(),
-                    onCreated = {
-                        it.settings.javaScriptEnabled = true
-                        it.settings.domStorageEnabled = true
-                    },
-                    onDispose = {
-                        it.stopLoading()
-                        it.destroy()
-                    },
-                    client = client,
-                )
+                Box(Modifier.fillMaxSize()) {
+                    WebView(
+                        state = webViewState,
+                        modifier = Modifier.fillMaxSize(),
+                        onCreated = {
+                            it.settings.javaScriptEnabled = true
+                            it.settings.domStorageEnabled = true
+                        },
+                        onDispose = {
+                            it.stopLoading()
+                            it.destroy()
+                        },
+                        client = client,
+                    )
+                    if (tab.slow && loading) {
+                        WebTabSlowNotice(
+                            onOpenSavedCopy = onOpenSavedCopy.takeIf { !tab.followedLink },
+                            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                        )
+                    }
+                }
             }
         }
     }
@@ -144,8 +164,38 @@ fun WebTabProgress(progress: Float, modifier: Modifier = Modifier) {
     )
 }
 
+/** The words of the slow-page notice. */
+internal const val SLOW_PAGE_TITLE = "The page is slow to load"
+internal const val SLOW_PAGE_LINE_COPY = "It keeps loading here. The saved copy is ready to read now."
+internal const val SLOW_PAGE_LINE_NO_COPY =
+    "It keeps loading here. No saved copy is ready yet; the archive tabs show what is on its way."
+internal const val OPEN_SAVED_COPY = "Open the saved copy"
+
+/** The space between the top of the Web tab and the slow-page notice (`space-6`). */
+private val SLOW_NOTICE_TOP = 24.dp
+
+/**
+ * The quiet notice over a page that is slow to load: it offers the saved copy when
+ * [onOpenSavedCopy] is given, else points to the archive tabs. The page keeps loading under it.
+ */
+@Composable
+fun WebTabSlowNotice(onOpenSavedCopy: (() -> Unit)?, modifier: Modifier = Modifier) {
+    Notice(
+        icon = ReaderNoticeIcons.Waiting,
+        title = SLOW_PAGE_TITLE,
+        text = if (onOpenSavedCopy != null) SLOW_PAGE_LINE_COPY else SLOW_PAGE_LINE_NO_COPY,
+        modifier = modifier,
+        isError = false,
+        topOffset = SLOW_NOTICE_TOP,
+        actions = listOfNotNull(
+            onOpenSavedCopy?.let { NoticeAction(OPEN_SAVED_COPY, NoticeActionStyle.FILLED, it) },
+        ),
+    )
+}
+
 /**
  * Why a page did not load, with the ways out. A page with a bad certificate has no Try again.
+ * When a saved copy is ready ([onOpenSavedCopy]), it is the first way out and Try again follows it.
  *
  * @param isArticlePage it is the page of the article, not one that a link in it leads to.
  */
@@ -157,6 +207,7 @@ fun WebTabNotice(
     onOpenInBrowser: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSavedCopy: (() -> Unit)? = null,
 ) {
     val kind = failure.kind
     val offline = kind == WebFailureKind.OFFLINE
@@ -168,7 +219,11 @@ fun WebTabNotice(
         modifier = modifier,
         isError = !offline,
         actions = buildList {
-            if (kind.canRetry) add(NoticeAction(TRY_AGAIN, NoticeActionStyle.FILLED, onRetry))
+            onOpenSavedCopy?.let { add(NoticeAction(OPEN_SAVED_COPY, NoticeActionStyle.FILLED, it)) }
+            if (kind.canRetry) {
+                val style = if (onOpenSavedCopy != null) NoticeActionStyle.TEXT else NoticeActionStyle.FILLED
+                add(NoticeAction(TRY_AGAIN, style, onRetry))
+            }
             if (kind.offersBrowser && isWebAddress(failure.url)) {
                 add(NoticeAction("Open in browser", NoticeActionStyle.TEXT, onOpenInBrowser))
             }
@@ -231,6 +286,48 @@ private fun WebTabWorstPreview() {
 @Composable
 private fun WebTabLargeFontPreview() {
     WebTabPreview(WebFailure(WebFailureKind.CERTIFICATE, WORST_URL))
+}
+
+@Preview(name = "Web tab • slow • light", showBackground = true, widthDp = 411, heightDp = 700)
+@Composable
+private fun WebTabSlowPreview() {
+    TrailsTheme(darkTheme = false) {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                WebTabProgress(0.45f)
+                WebTabSlowNotice(onOpenSavedCopy = {}, modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+@Preview(
+    name = "Web tab • slow, no copy • dark",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 700,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun WebTabSlowNoCopyDarkPreview() {
+    TrailsTheme(darkTheme = true) {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                WebTabProgress(0.45f)
+                WebTabSlowNotice(onOpenSavedCopy = null, modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+@Preview(name = "Web tab • slow • large font", showBackground = true, widthDp = 360, heightDp = 640, fontScale = 2f)
+@Composable
+private fun WebTabSlowLargeFontPreview() {
+    TrailsTheme(darkTheme = false) {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            WebTabSlowNotice(onOpenSavedCopy = {}, modifier = Modifier.fillMaxSize())
+        }
+    }
 }
 
 @Preview(name = "Web tab • loading • light", showBackground = true, widthDp = 411, heightDp = 700)

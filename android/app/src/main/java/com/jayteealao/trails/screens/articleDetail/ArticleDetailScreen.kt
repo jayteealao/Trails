@@ -205,6 +205,7 @@ fun ArticleDetailContent(
             online = state.online,
             onRetry = onRetry,
             onReadText = { onTabSelected(READER_TAB_INDEX) },
+            onTabSelected = onTabSelected,
             onOpenInBrowser = onOpenInBrowser,
         )
 
@@ -744,6 +745,7 @@ fun ArticleDetails(
     online: Boolean = true,
     onRetry: (() -> Unit)? = null,
     onReadText: (() -> Unit)? = null,
+    onTabSelected: ((Int) -> Unit)? = null,
     onOpenInBrowser: (String) -> Unit = {},
 ) {
     AnimatedContent(
@@ -756,11 +758,15 @@ fun ArticleDetails(
                 text = article.text.orEmpty(),
                 onRetry = onRetry,
             )
-            targetIndex == 1 -> ArticleWebView(
-                url = article.url ?: article.givenUrl ?: "https://www.google.com/",
-                online = online,
-                onOpenInBrowser = onOpenInBrowser,
-            )
+            targetIndex == 1 -> {
+                val copyIndex = savedCopyTabIndex(tabs, archiveTabLoads, hasText = !article.text.isNullOrBlank())
+                ArticleWebView(
+                    url = article.url ?: article.givenUrl ?: "https://www.google.com/",
+                    online = online,
+                    onOpenInBrowser = onOpenInBrowser,
+                    onOpenSavedCopy = copyIndex?.let { index -> onTabSelected?.let { select -> { select(index) } } },
+                )
+            }
             else -> {
                 val archiveType = tabs.getOrNull(targetIndex)?.archiveType
                 if (archiveType != null) {
