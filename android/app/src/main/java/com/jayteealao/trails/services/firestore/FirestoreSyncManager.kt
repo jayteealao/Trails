@@ -183,6 +183,10 @@ class FirestoreSyncManager @Inject constructor(
     // first, and withRestoreStateGate takes only this one, so no path takes them the other way.
     private val restoreStateGate = Mutex()
 
+    // One tag pull at a time, so two pulls never race on the tag cursor. A pull takes no other
+    // gate while it reads; it takes the restore-state gate only to store what it read.
+    private val tagPullGate = Mutex()
+
     // Wipes waiting for, or holding, the gate. A restore stops at its next page while one
     // waits, so the wipe does not wait for a whole library to download.
     private val pendingWipes = AtomicInteger(0)
@@ -1154,8 +1158,13 @@ class FirestoreSyncManager @Inject constructor(
 
     /**
      * Pull the tags and suggestions the backend wrote for recent articles, and the vocabulary
-     * changes, without a full sync. It runs under the sync gate with the owner checks of a
-     * push, after the push of a worker run.
+     * changes, without a full sync. The worker runs it after its push, and the list and the
+     * article screen run it when they open.
+     *
+     * It does not take the sync gate, so a running push or library restore never holds tags
+     * back: its reads run with no gate held, and the merge and the cursor writes run under the
+     * restore-state gate with the owner checks of a push, so a wipe or an account switch still
+     * stops it. Pulls run one at a time ([tagPullGate]), so two never race on the tag cursor.
      *
      * It reads the live articles added in the last [TAG_PULL_WINDOW_MS], at most
      * [TAG_PULL_MAX_ARTICLES], newest first, and for each the tag docs updated after the tag
@@ -1168,9 +1177,9 @@ class FirestoreSyncManager @Inject constructor(
      * stores nothing and keeps both cursors; a failed vocabulary read only skips the vocabulary
      * and keeps its cursor, so the tags still arrive.
      */
-    suspend fun pullTagChanges(): TagPullResult = syncGate.withLock { pullTagChangesLocked() }
+    suspend fun pullTagChanges(): TagPullResult = tagPullGate.withLock { pullTagChangesUnlocked() }
 
-    private suspend fun pullTagChangesLocked(): TagPullResult {
+    private suspend fun pullTagChangesUnlocked(): TagPullResult {
         val user = auth.currentUser ?: return TagPullResult()
         if (!localDataOwner.isOwnedBy(user.uid)) {
             Timber.w("tag_pull skipped: signed-in user does not own the local data")
@@ -1183,7 +1192,7 @@ class FirestoreSyncManager @Inject constructor(
             val articleIds = articleDao.getRecentLiveArticleIds(now - TAG_PULL_WINDOW_MS, TAG_PULL_MAX_ARTICLES)
 
             // Each read is bounded like a push: with offline persistence a read can wait on the
-            // server, and the sync gate is held meanwhile. A read that runs out counts as failed.
+            // server. A read that runs out counts as failed.
             val remoteTags = withTimeoutOrNull(TAG_PULL_TIMEOUT_MS) {
                 firestoreBackupService.pullChangedTags(articleIds, (tagCursor - TAG_PULL_OVERLAP_MS).coerceAtLeast(0L))
             }
@@ -1199,27 +1208,30 @@ class FirestoreSyncManager @Inject constructor(
             } ?: emptyList<TagVocabularyEntry>().also {
                 Timber.w("tag_pull: the vocabulary read failed; tags are stored, vocabulary_cursor_ms=%d", vocabularyCursor)
             }
-            checkStillOwnedBy(user.uid)
-
             val pulledRows = remoteTags.values.flatten()
-            // The read of the local rows, the merge and the write are one transaction, so an
-            // approve or a dismiss made meanwhile is never overwritten by the pulled row.
             var keptLocalRemoval = 0
-            val taken = articleDao.mergeRemoteTagRows(remoteTags.keys.toList(), pulledRows) { local, remote ->
-                mergeRemoteTag(local, remote).also {
-                    if (it == null && local?.state == TagRow.REMOVED && remote.state != TagRow.REMOVED) keptLocalRemoval++
+            var newTagCursor = tagCursor
+            val taken = restoreStateGate.withLock {
+                checkStillOwnedBy(user.uid)
+                // The read of the local rows, the merge and the write are one transaction, so an
+                // approve or a dismiss made meanwhile is never overwritten by the pulled row.
+                val merged = articleDao.mergeRemoteTagRows(remoteTags.keys.toList(), pulledRows) { local, remote ->
+                    mergeRemoteTag(local, remote).also {
+                        if (it == null && local?.state == TagRow.REMOVED && remote.state != TagRow.REMOVED) keptLocalRemoval++
+                    }
                 }
-            }
 
-            if (remoteVocabulary.isNotEmpty()) {
-                articleDao.mergeRemoteVocabularyEntries(remoteVocabulary, ::mergeRemoteVocabulary)
-            }
+                if (remoteVocabulary.isNotEmpty()) {
+                    articleDao.mergeRemoteVocabularyEntries(remoteVocabulary, ::mergeRemoteVocabulary)
+                }
 
-            val newTagCursor = maxOf(tagCursor, pulledRows.maxOfOrNull { it.updatedAt } ?: 0L)
-            if (newTagCursor > tagCursor) articleDao.setCursor(SyncCursor(CURSOR_TAGS, newTagCursor))
-            val newVocabularyCursor = maxOf(vocabularyCursor, remoteVocabulary.maxOfOrNull { it.updatedAt } ?: 0L)
-            if (newVocabularyCursor > vocabularyCursor) {
-                articleDao.setCursor(SyncCursor(CURSOR_VOCABULARY, newVocabularyCursor))
+                newTagCursor = maxOf(tagCursor, pulledRows.maxOfOrNull { it.updatedAt } ?: 0L)
+                if (newTagCursor > tagCursor) articleDao.setCursor(SyncCursor(CURSOR_TAGS, newTagCursor))
+                val newVocabularyCursor = maxOf(vocabularyCursor, remoteVocabulary.maxOfOrNull { it.updatedAt } ?: 0L)
+                if (newVocabularyCursor > vocabularyCursor) {
+                    articleDao.setCursor(SyncCursor(CURSOR_VOCABULARY, newVocabularyCursor))
+                }
+                merged
             }
 
             val result = TagPullResult(
@@ -1239,6 +1251,21 @@ class FirestoreSyncManager @Inject constructor(
         } catch (e: SyncAbortedException) {
             Timber.w(e, "tag_pull stopped")
             return TagPullResult()
+        }
+    }
+
+    /**
+     * Store the backend tag rows of one article ([itemId]) that win over the local rows
+     * ([mergeRemoteTag]), the way a tag pull stores them, without moving the tag cursor: the
+     * next pull still reads every article. It runs under the restore-state gate with the
+     * owner checks of a push, and does nothing while a wipe waits or after an account switch.
+     */
+    internal suspend fun applyRemoteTags(itemId: String, rows: List<ArticleTags>) {
+        val uid = auth.currentUser?.uid ?: return
+        try {
+            withRestoreStateGate(uid) { mergeRemoteTags(itemId, rows.filter { it.itemId == itemId }) }
+        } catch (e: SyncAbortedException) {
+            Timber.w(e, "tag merge of %s stopped", itemId)
         }
     }
 
