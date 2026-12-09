@@ -273,10 +273,42 @@ class ReaderNoticesTest {
     }
 
     @Test
-    fun `a tab whose archive is on its way shows the skeleton, offline the offline notice, failed the could-not-open notice`() {
-        assertEquals(ReaderBody.Loading, pendingArchiveBodyFor(downloadFailed = false, online = true))
-        assertEquals(ReaderBody.Notice(ReaderNoticeKind.OFFLINE), pendingArchiveBodyFor(downloadFailed = false, online = false))
-        assertEquals(ReaderBody.Notice(ReaderNoticeKind.UNREADABLE), pendingArchiveBodyFor(downloadFailed = true, online = true))
+    fun `a tab whose archive is not on the phone says it is archiving, waiting or failed`() {
+        assertEquals(
+            ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING),
+            pendingArchiveBodyFor(ArchiveTabLoad.LOADING, downloadFailed = false, hasText = false),
+        )
+        assertEquals(
+            ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING_TEXT_READY),
+            pendingArchiveBodyFor(ArchiveTabLoad.LOADING, downloadFailed = false, hasText = true),
+        )
+        assertEquals(
+            ReaderBody.ArchivePending(ArchiveViewNotice.WAITING_FOR_CONNECTION),
+            pendingArchiveBodyFor(ArchiveTabLoad.WAITING, downloadFailed = false, hasText = true),
+        )
+        assertEquals(
+            ReaderBody.ArchivePending(ArchiveViewNotice.FAILED),
+            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, downloadFailed = false, hasText = false),
+        )
+        // A download that failed keeps the could-not-open notice.
+        assertEquals(
+            ReaderBody.Notice(ReaderNoticeKind.UNREADABLE),
+            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, downloadFailed = true, hasText = false),
+        )
+    }
+
+    @Test
+    fun `each archive-view notice has its approved words`() {
+        assertEquals("Archiving this view", ArchiveViewNotice.ARCHIVING.title)
+        assertEquals(
+            "It usually takes under 2 minutes. It opens here by itself when it is ready.",
+            ArchiveViewNotice.ARCHIVING.line,
+        )
+        assertEquals("Archiving this view", ArchiveViewNotice.ARCHIVING_TEXT_READY.title)
+        assertEquals("Waiting for connection", ArchiveViewNotice.WAITING_FOR_CONNECTION.title)
+        assertEquals("This view could not be archived", ArchiveViewNotice.FAILED.title)
+        assertTrue(ArchiveViewNotice.FAILED.isError)
+        assertFalse(ArchiveViewNotice.ARCHIVING.isError)
     }
 
     @Test

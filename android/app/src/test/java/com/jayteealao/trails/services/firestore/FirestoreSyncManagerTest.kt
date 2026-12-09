@@ -24,6 +24,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -868,18 +869,180 @@ class FirestoreSyncManagerTest {
         assertEquals(listOf("wipe-started", "wipe-finished", "push-started"), order)
     }
 
+    /**
+     * Holds the sync gate the way a running push or library restore does: the push suspends in
+     * its first backend read until [release] completes. Returns the push job.
+     */
+    private fun kotlinx.coroutines.test.TestScope.holdSyncGate(release: CompletableDeferred<Unit>): kotlinx.coroutines.Job {
+        coEvery { firestoreBackupService.getUserMetaSnapshot() } coAnswers {
+            release.await()
+            Result.failure(IllegalStateException("stop here"))
+        }
+        val push = launch { manager.pushLocalChanges() }
+        testScheduler.runCurrent()
+        return push
+    }
+
     @Test
-    fun `backupArticleNow does not wait for a held gate and uploads nothing`() = runTest {
+    fun `backupArticleNow uploads and stamps while a sync holds the gate`() = runTest {
         every { auth.currentUser } returns signedInUser("u1")
         val release = CompletableDeferred<Unit>()
-        val wipe = launch { manager.runExclusive { release.await() } }
+        val push = holdSyncGate(release)
+        val article = Article(itemId = "n1", timeUpdated = 700)
+        coEvery { articleDao.getArticleById("n1") } returns article
+        coEvery { firestoreBackupService.backupArticlesPaginated(listOf(article), any(), any(), any()) } returns Result.success(1)
+
+        val result = manager.backupArticleNow("n1")
+
+        assertTrue(result.isSuccess)
+        assertTrue("the sync still holds the gate", push.isActive)
+        coVerify(exactly = 1) { firestoreBackupService.backupArticlesPaginated(listOf(article), any(), any(), any()) }
+        coVerify(exactly = 1) { articleDao.recordPushResults(mapOf("n1" to 700L), emptyList()) }
+        release.complete(Unit)
+        push.join()
+    }
+
+    @Test
+    fun `backupArticleNow uploads nothing while a wipe waits`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
+        val release = CompletableDeferred<Unit>()
+        val push = holdSyncGate(release)
+        // The wipe waits behind the running sync.
+        val wipe = launch { manager.runExclusive { } }
         testScheduler.runCurrent()
 
         val result = manager.backupArticleNow("n1")
 
         assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is SyncAbortedException)
+        coVerify(exactly = 0) { articleDao.getArticleById(any()) }
         coVerify(exactly = 0) { firestoreBackupService.backupArticlesPaginated(any(), any(), any(), any()) }
         release.complete(Unit)
+        push.join()
         wipe.join()
+    }
+
+    @Test
+    fun `backupArticleNow waits for a running wipe and then uploads nothing of the cleared library`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
+        val release = CompletableDeferred<Unit>()
+        val wipe = launch { manager.runExclusive { release.await() } }
+        testScheduler.runCurrent()
+        // The wipe cleared the library: the article is gone when the upload reads it.
+        coEvery { articleDao.getArticleById("n1") } returns null
+
+        val upload = async { manager.backupArticleNow("n1") }
+        testScheduler.runCurrent()
+        assertTrue("the upload waits for the wipe", upload.isActive)
+        release.complete(Unit)
+        wipe.join()
+
+        assertTrue(upload.await().isFailure)
+        coVerify(exactly = 0) { firestoreBackupService.backupArticlesPaginated(any(), any(), any(), any()) }
+    }
+
+    // ---- The tag pull ------------------------------------------------------
+
+    private fun stubTagPull(rows: List<ArticleTags>) {
+        coEvery { articleDao.getRecentLiveArticleIds(any(), any()) } returns rows.map { it.itemId }.distinct()
+        coEvery { firestoreBackupService.pullChangedTags(any(), any()) } returns rows.groupBy { it.itemId }
+        coEvery { firestoreBackupService.pullChangedVocabulary(any()) } returns emptyList()
+        coEvery { articleDao.mergeRemoteTagRows(any(), any(), any()) } answers { secondArg() }
+    }
+
+    @Test
+    fun `pullTagChanges stores the pulled tags while a sync holds the gate`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
+        val release = CompletableDeferred<Unit>()
+        val push = holdSyncGate(release)
+        val row = ArticleTags(itemId = "a1", tag = "ai", state = "applied", updatedAt = 5_000)
+        stubTagPull(listOf(row))
+
+        val result = manager.pullTagChanges()
+
+        assertTrue(result.completed)
+        assertEquals(1, result.pulled)
+        assertTrue("the sync still holds the gate", push.isActive)
+        coVerify(exactly = 1) { articleDao.mergeRemoteTagRows(listOf("a1"), listOf(row), any()) }
+        coVerify(exactly = 1) { articleDao.setCursor(SyncCursor(FirestoreSyncManager.CURSOR_TAGS, 5_000)) }
+        release.complete(Unit)
+        push.join()
+    }
+
+    @Test
+    fun `pullTagChanges stores nothing while a wipe waits`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
+        val release = CompletableDeferred<Unit>()
+        val push = holdSyncGate(release)
+        val wipe = launch { manager.runExclusive { } }
+        testScheduler.runCurrent()
+        stubTagPull(listOf(ArticleTags(itemId = "a1", tag = "ai", updatedAt = 5_000)))
+
+        val result = manager.pullTagChanges()
+
+        assertEquals(false, result.completed)
+        coVerify(exactly = 0) { articleDao.mergeRemoteTagRows(any(), any(), any()) }
+        coVerify(exactly = 0) { articleDao.setCursor(any()) }
+        release.complete(Unit)
+        push.join()
+        wipe.join()
+    }
+
+    @Test
+    fun `two tag pulls run one after the other`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
+        stubTagPull(emptyList())
+        coEvery { articleDao.getRecentLiveArticleIds(any(), any()) } returns listOf("a1")
+        val firstRead = CompletableDeferred<Unit>()
+        var reads = 0
+        coEvery { firestoreBackupService.pullChangedTags(any(), any()) } coAnswers {
+            reads++
+            if (reads == 1) firstRead.await()
+            mapOf("a1" to emptyList())
+        }
+
+        val first = launch { manager.pullTagChanges() }
+        testScheduler.runCurrent()
+        val second = launch { manager.pullTagChanges() }
+        testScheduler.runCurrent()
+        assertEquals("the second pull waits for the first", 1, reads)
+
+        firstRead.complete(Unit)
+        first.join()
+        second.join()
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun `applyRemoteTags merges one article's tags without moving the tag cursor`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
+        val row = ArticleTags(itemId = "a1", tag = "ai", updatedAt = 9_000)
+        coEvery { articleDao.mergeRemoteTagRows(any(), any(), any()) } answers { secondArg() }
+
+        manager.applyRemoteTags("a1", listOf(row))
+
+        coVerify(exactly = 1) { articleDao.mergeRemoteTagRows(listOf("a1"), listOf(row), any()) }
+        coVerify(exactly = 0) { articleDao.setCursor(any()) }
+    }
+
+    @Test
+    fun `applyRemoteTags stores nothing for another account`() = runTest {
+        every { auth.currentUser } returns signedInUser("intruder")
+        val owner = mockk<com.jayteealao.trails.data.account.LocalDataOwner> {
+            every { isOwnedBy("intruder") } returns false
+        }
+        val guarded = FirestoreSyncManager(
+            context = context,
+            firestore = firestore,
+            auth = auth,
+            articleDao = articleDao,
+            firestoreBackupService = firestoreBackupService,
+            scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher()),
+            localDataOwner = owner,
+        )
+
+        guarded.applyRemoteTags("a1", listOf(ArticleTags(itemId = "a1", tag = "ai")))
+
+        coVerify(exactly = 0) { articleDao.mergeRemoteTagRows(any(), any(), any()) }
     }
 }
