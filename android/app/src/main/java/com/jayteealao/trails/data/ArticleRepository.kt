@@ -170,6 +170,18 @@ interface ArticleRepository: Syncable {
      */
     suspend fun backupArticleNow(itemId: String): Result<Unit>
 
+    /**
+     * Pulls the tags the backend wrote for recent articles now, in the background, without
+     * waiting on a running sync. A failure is logged; the sync worker pulls again later.
+     */
+    fun pullRecentTags() {}
+
+    /**
+     * Keeps the tags of [itemId] live from the backend while the caller collects, so tags
+     * written while the article is open show at once. Returns when the caller is cancelled.
+     */
+    suspend fun watchRemoteTags(itemId: String) {}
+
     /** Stores [article]; an article with the same address that is stored already comes back as it is. */
     suspend fun saveNewArticle(article: Article): SavedArticle
     suspend fun upsertArticle(article: Article)
@@ -497,6 +509,20 @@ class ArticleRepositoryImpl @Inject constructor(
      */
     override suspend fun backupArticleNow(itemId: String): Result<Unit> =
         firestoreSyncManager.backupArticleNow(itemId)
+
+    override fun pullRecentTags() {
+        coroutineScope.launch {
+            try {
+                firestoreSyncManager.pullTagChanges()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "tag_pull on open failed")
+            }
+        }
+    }
+
+    override suspend fun watchRemoteTags(itemId: String) = firestoreSyncManager.observeAndApplyTags(itemId)
 
     override suspend fun saveNewArticle(article: Article): SavedArticle =
         articleDao.upsertNewArticle(article)
