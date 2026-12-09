@@ -18,7 +18,10 @@ import com.jayteealao.trails.network.DomainMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
@@ -569,6 +572,32 @@ class FirestoreBackupService @Inject constructor(
             }
         }
         return pulled
+    }
+
+    /**
+     * The tag docs of one article ([articleId]) as rows through the tag codec, live: each
+     * snapshot of `users/{uid}/articles/{articleId}/tags` emits the whole list. With no
+     * signed-in user the flow ends at once. A listener error ends the flow with that error
+     * (a Firestore listener sends nothing after one), so the caller decides whether to listen again.
+     */
+    fun observeArticleTags(articleId: String): Flow<List<ArticleTags>> = callbackFlow {
+        val user = getCurrentUser()
+        if (user == null) {
+            close()
+            return@callbackFlow
+        }
+        val registration = getUserArticlesCollection(user.uid)
+            .document(articleId)
+            .collection(TagWire.COLLECTION)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val rows = snap?.documents.orEmpty().mapNotNull { tagFromFirestore(it.data ?: emptyMap(), articleId) }
+                trySend(rows)
+            }
+        awaitClose { registration.remove() }
     }
 
     /**
