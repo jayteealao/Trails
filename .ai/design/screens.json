@@ -25,7 +25,7 @@
         "android-suggestion-ui"
       ],
       "created-at": "2026-11-07T21:31:52Z",
-      "updated-at": "2026-11-07T21:45:57Z",
+      "updated-at": "2026-11-29T23:56:59Z",
       "approvals": [
         {
           "commit": "b487e9e7fe3c057740a5e21947c9d8cef1833b22",
@@ -54,7 +54,7 @@
         "android-suggestion-ui"
       ],
       "created-at": "2026-11-07T21:31:52Z",
-      "updated-at": "2026-11-07T21:45:57Z",
+      "updated-at": "2026-11-29T23:57:00Z",
       "approvals": [
         {
           "commit": "b487e9e7fe3c057740a5e21947c9d8cef1833b22",
@@ -83,7 +83,7 @@
         "android-suggestion-ui"
       ],
       "created-at": "2026-11-07T21:31:53Z",
-      "updated-at": "2026-11-07T21:45:57Z",
+      "updated-at": "2026-11-29T23:57:01Z",
       "approvals": [
         {
           "commit": "b487e9e7fe3c057740a5e21947c9d8cef1833b22",
@@ -112,7 +112,7 @@
         "android-suggestion-ui"
       ],
       "created-at": "2026-11-07T21:31:53Z",
-      "updated-at": "2026-11-07T21:45:57Z",
+      "updated-at": "2026-11-29T23:57:01Z",
       "approvals": [
         {
           "commit": "b487e9e7fe3c057740a5e21947c9d8cef1833b22",
@@ -136,7 +136,8 @@
       "order": 30,
       "workflows": [
         "reader-text-pipeline",
-        "android-ui-and-flows"
+        "android-ui-and-flows",
+        "rca-slow-tags-archives-new-saves"
       ],
       "slices": [
         "collector-nonblocking",
@@ -144,7 +145,7 @@
         "archive-status-detail"
       ],
       "created-at": "2026-11-08T00:01:53Z",
-      "updated-at": "2026-11-25T14:58:04Z",
+      "updated-at": "2026-12-09T15:42:47Z",
       "approvals": [
         {
           "commit": "f2cf0c0ff8d555602a70f7aabf15c32008ec4ce8",
@@ -356,13 +357,14 @@
       "flow": "read",
       "order": 45,
       "workflows": [
-        "android-ui-and-flows"
+        "android-ui-and-flows",
+        "rca-slow-tags-archives-new-saves"
       ],
       "slices": [
         "archive-status-detail"
       ],
       "created-at": "2026-11-25T14:34:43Z",
-      "updated-at": "2026-11-25T14:58:04Z",
+      "updated-at": "2026-12-09T15:42:48Z",
       "approvals": [
         {
           "commit": "f2ec3e98251b937ffbfa826a53de4dff9fb286e7",
@@ -379,13 +381,14 @@
       "flow": "read",
       "order": 80,
       "workflows": [
-        "android-ui-and-flows"
+        "android-ui-and-flows",
+        "rca-slow-tags-archives-new-saves"
       ],
       "slices": [
         "web-tab-error"
       ],
       "created-at": "2026-11-25T14:34:43Z",
-      "updated-at": "2026-11-25T14:58:04Z",
+      "updated-at": "2026-12-09T15:42:52Z",
       "approvals": [
         {
           "commit": "f2ec3e98251b937ffbfa826a53de4dff9fb286e7",
@@ -464,6 +467,32 @@
           "workflow": "android-ui-and-flows"
         }
       ]
+    },
+    "reader-archive-pending": {
+      "title": "A view still being archived",
+      "area": "home",
+      "flow": "read",
+      "order": 47,
+      "workflows": [
+        "rca-slow-tags-archives-new-saves"
+      ],
+      "slices": [],
+      "created-at": "2026-12-09T15:42:55Z",
+      "updated-at": "2026-12-09T15:42:55Z",
+      "approvals": []
+    },
+    "reader-web-slow": {
+      "title": "Web tab, slow page",
+      "area": "home",
+      "flow": "read",
+      "order": 85,
+      "workflows": [
+        "rca-slow-tags-archives-new-saves"
+      ],
+      "slices": [],
+      "created-at": "2026-12-09T15:42:56Z",
+      "updated-at": "2026-12-09T15:42:56Z",
+      "approvals": []
     }
   },
   "explore": {},
@@ -510,33 +539,33 @@
     },
     "tag-chip": {
       "title": "Tag chip (applied, suggested, available, auto)",
-      "code": null,
-      "name": null,
+      "code": "android/app/src/main/java/com/jayteealao/trails/screens/articleList/components/TagChip.kt",
+      "name": "TagChip",
       "workflows": [
         "archive-tagging"
       ],
       "created-at": "2026-11-07T21:25:22Z",
-      "updated-at": "2026-11-07T21:25:22Z"
+      "updated-at": "2026-11-30T03:35:32Z"
     },
     "suggestion-menu": {
       "title": "Suggestion menu (Approve / Dismiss)",
-      "code": null,
-      "name": null,
+      "code": "android/app/src/main/java/com/jayteealao/trails/screens/articleList/components/SuggestionMenu.kt",
+      "name": "SuggestionMenu",
       "workflows": [
         "archive-tagging"
       ],
       "created-at": "2026-11-07T21:25:22Z",
-      "updated-at": "2026-11-07T21:25:22Z"
+      "updated-at": "2026-11-30T03:35:32Z"
     },
     "snackbar": {
       "title": "Snackbar with Undo",
-      "code": null,
-      "name": null,
+      "code": "android/app/src/main/java/com/jayteealao/trails/screens/components/ArticleIntents.kt",
+      "name": "showTagChange",
       "workflows": [
         "archive-tagging"
       ],
       "created-at": "2026-11-07T21:34:11Z",
-      "updated-at": "2026-11-07T21:34:11Z"
+      "updated-at": "2026-11-30T03:35:32Z"
     },
     "archive-tab-row": {
       "title": "Archive tab row (Reader, Web, archives)",
@@ -570,23 +599,23 @@
     },
     "overlay": {
       "title": "Overlay (scrim with a sheet or a dialog)",
-      "code": null,
-      "name": null,
+      "code": "android/app/src/main/java/com/jayteealao/trails/ui/adaptive/BottomSheetSceneStrategy.kt",
+      "name": "BottomSheetSceneStrategy",
       "workflows": [
         "android-ui-and-flows"
       ],
       "created-at": "2026-11-25T14:29:44Z",
-      "updated-at": "2026-11-25T14:29:44Z"
+      "updated-at": "2026-11-30T03:35:32Z"
     },
     "button": {
       "title": "Button",
-      "code": null,
-      "name": null,
+      "code": "android/app/src/main/java/com/jayteealao/trails/screens/tagManagement/TagManagementScreen.kt",
+      "name": "Button",
       "workflows": [
         "android-ui-and-flows"
       ],
       "created-at": "2026-11-25T14:34:39Z",
-      "updated-at": "2026-11-25T14:34:39Z"
+      "updated-at": "2026-11-30T03:35:33Z"
     },
     "status-row": {
       "title": "Archive status row",
