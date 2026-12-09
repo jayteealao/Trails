@@ -1,5 +1,8 @@
 package com.jayteealao.trails.screens.articleDetail
 
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.launch
 import android.app.Application
 import android.os.Looper
 import org.junit.After
@@ -205,5 +208,57 @@ class WebTabStateTest {
 
     private companion object {
         const val ARTICLE = "https://example.org/a"
+    }
+
+    // --- A slow page ---
+
+    @Test
+    fun `a page still loading after 15 s is slow`() = kotlinx.coroutines.test.runTest {
+        val state = WebTabState(ARTICLE, online = true)
+        val watch = launch { state.watchLoad(0, loading = true) }
+        advanceTimeBy(SLOW_PAGE_MS - 1)
+        runCurrent()
+        assertFalse(state.slow)
+        advanceTimeBy(2)
+        runCurrent()
+        assertTrue(state.slow)
+        watch.join()
+
+        // The page finishes: the mark clears.
+        state.watchLoad(0, loading = false)
+        assertFalse(state.slow)
+    }
+
+    @Test
+    fun `a page that finishes or fails before 15 s is never slow`() = kotlinx.coroutines.test.runTest {
+        val state = WebTabState(ARTICLE, online = true)
+        val watch = launch { state.watchLoad(0, loading = true) }
+        advanceTimeBy(5_000)
+        watch.cancel() // the page finished: the screen runs the watch again with loading false
+        state.watchLoad(0, loading = false)
+        advanceTimeBy(SLOW_PAGE_MS)
+        assertFalse(state.slow)
+
+        val failing = launch { state.watchLoad(0, loading = true) }
+        advanceTimeBy(5_000)
+        state.report(0, noAnswer())
+        advanceTimeBy(SLOW_PAGE_MS)
+        runCurrent()
+        failing.join()
+        assertFalse(state.slow)
+    }
+
+    @Test
+    fun `loading again clears the slow mark`() = kotlinx.coroutines.test.runTest {
+        val state = WebTabState(ARTICLE, online = true)
+        launch { state.watchLoad(0, loading = true) }
+        advanceTimeBy(SLOW_PAGE_MS + 1)
+        runCurrent()
+        assertTrue(state.slow)
+        state.report(0, noAnswer())
+        assertFalse(state.slow)
+        state.retry()
+        assertEquals(1, state.attempt)
+        assertFalse(state.slow)
     }
 }

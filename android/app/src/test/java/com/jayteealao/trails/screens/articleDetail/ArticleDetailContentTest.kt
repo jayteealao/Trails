@@ -1,5 +1,7 @@
 package com.jayteealao.trails.screens.articleDetail
 
+import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.onNodeWithContentDescription
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -106,5 +108,56 @@ class ArticleDetailContentTest {
         const val TEXT = "The survey began with a question."
         const val FAILED_WORDS = "The archive failed. This text is kept."
         const val WAIT_MILLIS = 10_000L
+    }
+
+    // --- An archive tab whose archive is not on the phone yet ---
+
+    private var selected: Int? = null
+
+    private fun showPendingArchive(load: ArchiveTabLoad) {
+        rule.setContent {
+            TrailsTheme(darkTheme = false) {
+                ArticleDetailContent(
+                    state = ArticleDetailState(
+                        selectedTabIndex = FIRST_ARCHIVE_TAB_INDEX,
+                        articleStatus = "processing",
+                        tabArchiveKeys = listOf("readability"),
+                        pendingArchiveKeys = setOf("readability"),
+                        archiveTabLoads = mapOf("readability" to load),
+                    ),
+                    article = Article(
+                        itemId = "a1", url = "https://example.com", givenUrl = "https://example.com", text = TEXT,
+                    ),
+                    onTabSelected = { selected = it },
+                    onRetry = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun aLoadingArchiveTab_saysItIsArchiving_andOffersTheText() {
+        showPendingArchive(ArchiveTabLoad.LOADING)
+
+        rule.onNodeWithText("Archiving this view").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Readability, loading").assertExists()
+        rule.onNodeWithText("Read the text").assertIsDisplayed().performClick()
+        assertEquals(READER_TAB_INDEX, selected)
+    }
+
+    @Test
+    fun aFailedArchiveTab_isReadOutAsFailed() {
+        showPendingArchive(ArchiveTabLoad.FAILED)
+
+        rule.onNodeWithText("This view could not be archived").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Readability, failed").assertExists()
+    }
+
+    @Test
+    fun anArchiveTabWaitingOffline_isReadOutAsWaiting() {
+        showPendingArchive(ArchiveTabLoad.WAITING)
+
+        rule.onNodeWithText("Waiting for connection").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Readability, waiting for connection").assertExists()
     }
 }
