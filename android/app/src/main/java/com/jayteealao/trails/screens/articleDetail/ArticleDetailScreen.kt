@@ -201,8 +201,10 @@ fun ArticleDetailContent(
             selectedArchiveLoadFailed = state.selectedArchiveLoadFailed,
             pendingArchiveKeys = state.pendingArchiveKeys,
             failedArchiveKeys = state.failedArchiveKeys,
+            archiveTabLoads = state.archiveTabLoads,
             online = state.online,
             onRetry = onRetry,
+            onReadText = { onTabSelected(READER_TAB_INDEX) },
             onOpenInBrowser = onOpenInBrowser,
         )
 
@@ -452,7 +454,7 @@ private fun ArticleDetailTabRowMarksWorstPreview() {
 private fun ReaderBodyPreview(body: ReaderBody, darkTheme: Boolean = false) {
     TrailsTheme(darkTheme = darkTheme) {
         Surface(color = MaterialTheme.colorScheme.background) {
-            ReaderBodyView(body = body, text = "", onRetry = {})
+            ReaderBodyView(body = body, text = "", onRetry = {}, onReadText = {})
         }
     }
 }
@@ -533,6 +535,36 @@ private fun ReaderSkeletonLightPreview() {
 @Composable
 private fun ReaderSkeletonDarkPreview() {
     ReaderBodyPreview(ReaderBody.Loading, darkTheme = true)
+}
+
+@Preview(name = "Archive tab • archiving • light", showBackground = true, widthDp = 411, heightDp = 900)
+@Composable
+private fun ArchivePendingLightPreview() {
+    ReaderBodyPreview(ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING))
+}
+
+@Preview(
+    name = "Archive tab • text ready • dark",
+    showBackground = true,
+    widthDp = 411,
+    heightDp = 900,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun ArchivePendingTextReadyDarkPreview() {
+    ReaderBodyPreview(ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING_TEXT_READY), darkTheme = true)
+}
+
+@Preview(name = "Archive tab • failed • light", showBackground = true, widthDp = 411, heightDp = 900)
+@Composable
+private fun ArchivePendingFailedPreview() {
+    ReaderBodyPreview(ReaderBody.ArchivePending(ArchiveViewNotice.FAILED))
+}
+
+@Preview(name = "Archive tab • waiting • large font", showBackground = true, widthDp = 411, heightDp = 600, fontScale = 2f)
+@Composable
+private fun ArchivePendingWaitingLargeFontPreview() {
+    ReaderBodyPreview(ReaderBody.ArchivePending(ArchiveViewNotice.WAITING_FOR_CONNECTION))
 }
 
 /** At twice the font size the notice scrolls rather than hiding its line. */
@@ -708,8 +740,10 @@ fun ArticleDetails(
     selectedArchiveLoadFailed: Boolean = false,
     pendingArchiveKeys: Set<String> = emptySet(),
     failedArchiveKeys: Set<String> = emptySet(),
+    archiveTabLoads: Map<String, ArchiveTabLoad> = emptyMap(),
     online: Boolean = true,
     onRetry: (() -> Unit)? = null,
+    onReadText: (() -> Unit)? = null,
     onOpenInBrowser: (String) -> Unit = {},
 ) {
     AnimatedContent(
@@ -731,13 +765,18 @@ fun ArticleDetails(
                 val archiveType = tabs.getOrNull(targetIndex)?.archiveType
                 if (archiveType != null) {
                     if (archiveType.archiveKey in pendingArchiveKeys) {
-                        // The archive is still on its way to the phone.
+                        // The archive is not on the phone yet: on its way, waiting or failed.
+                        val load = archiveTabLoads[archiveType.archiveKey]
+                            ?: if (online) ArchiveTabLoad.LOADING else ArchiveTabLoad.WAITING
                         ReaderBodyView(
                             body = pendingArchiveBodyFor(
+                                load = load,
                                 downloadFailed = archiveType.archiveKey in failedArchiveKeys,
-                                online = online,
+                                hasText = !article.text.isNullOrBlank(),
                             ),
                             text = "",
+                            onRetry = onRetry,
+                            onReadText = onReadText,
                         )
                     } else if (archiveType.providesText) {
                         ReaderBodyView(
