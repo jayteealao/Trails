@@ -168,13 +168,16 @@ class FirestoreSyncManager @Inject constructor(
         private const val VOCABULARY_PUSH_LIMIT = 400
     }
 
-    // One gate for every push, restore and wipe. The repository launches pushes directly
+    // One gate for every push run, restore and wipe. The repository launches pushes directly
     // while the workers run, and overlapping runs would strike an article twice for one
     // failure; a wipe must never interleave with a run that writes the old library back.
+    // The one-article upload of a new save (backupArticleNow) and the tag pull do not take
+    // it: they give no strike, and they hold the restore-state gate below, which a wipe takes.
     private val syncGate = Mutex()
 
     // Held while restore state is written outside a full sync: a page of the full tag restore
-    // (TagRestorer) or the library's completion marker. It is not the sync gate, so a full sync
+    // (TagRestorer), the library's completion marker, the upload of a new save, or the store of
+    // pulled tags. It is not the sync gate, so a full sync
     // holding that for a whole library does not hold these writes back. Only a wipe must
     // exclude them. Both gates are private: runExclusive takes both, always the sync gate
     // first, and withRestoreStateGate takes only this one, so no path takes them the other way.
@@ -466,22 +469,22 @@ class FirestoreSyncManager @Inject constructor(
     /**
      * Back up one article now (the save flow calls this right after a save), with its
      * tags and rows, through the same stamp as a push run. It runs only when the
-     * signed-in user owns the local library, and only when no other run holds the
-     * gate: a busy gate leaves the article unsynced, and the running or next push sends
-     * it. A failure here gives the article no strike; push runs count those.
+     * signed-in user owns the local library.
+     *
+     * It does not wait on the sync gate, so a running push or library restore never holds a
+     * new save back. It holds the restore-state gate instead, which a wipe takes too, and
+     * checks the owner first: a waiting wipe or an account switch still stops it. A push that
+     * sends the same article at the same time is harmless: both carry the same version, and
+     * [ArticleDao.recordPushResults] stamps only that version. A failure here gives the article
+     * no strike; push runs count those.
      */
-    suspend fun backupArticleNow(itemId: String): Result<Unit> {
-        if (!syncGate.tryLock()) {
-            return Result.failure(IllegalStateException("A sync is running; the next push sends $itemId"))
-        }
+    suspend fun backupArticleNow(itemId: String): Result<Unit> = restoreStateGate.withLock {
         try {
             val user = auth.currentUser
-                ?: return Result.failure(IllegalStateException("Not authenticated"))
-            if (!localDataOwner.isOwnedBy(user.uid)) {
-                return Result.failure(SyncAbortedException("Signed-in user does not own the local data"))
-            }
+                ?: return@withLock Result.failure(IllegalStateException("Not authenticated"))
+            checkStillOwnedBy(user.uid)
             val article = articleDao.getArticleById(itemId)
-                ?: return Result.failure(NoSuchElementException("Article $itemId not found locally"))
+                ?: return@withLock Result.failure(NoSuchElementException("Article $itemId not found locally"))
             val ids = listOf(itemId)
             val tags = tagsToPush(ids, fullPush = false)
             val rows = groupRows(
@@ -490,11 +493,11 @@ class FirestoreSyncManager @Inject constructor(
                 articleDao.getVideosForArticles(ids),
             )
             val error = backupWithTimeout(listOf(article), tags, rows).exceptionOrNull()
-            if (error != null) return Result.failure(error)
+            if (error != null) return@withLock Result.failure(error)
             articleDao.recordPushResults(mapOf(itemId to article.timeUpdated), emptyList())
-            return Result.success(Unit)
-        } finally {
-            syncGate.unlock()
+            Result.success(Unit)
+        } catch (e: SyncAbortedException) {
+            Result.failure(e)
         }
     }
 
