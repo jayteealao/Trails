@@ -55,7 +55,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -602,7 +604,20 @@ fun ArticleDetailTabRow(
     onTabSelected: (Int) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
+    // A tab that turns failed is read out once, even when focus is elsewhere; ready tabs are not,
+    // so a run that lands six archives does not chatter.
+    val failedLabels = tabs.filter { tab -> tab.archiveType?.let { loads[it.archiveKey] } == ArchiveTabLoad.FAILED }
+        .map { it.label }
+    val failedNames = if (failedLabels.isEmpty()) "" else "Could not archive: ${failedLabels.joinToString()}"
     Column(modifier = modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
+        if (failedNames.isNotEmpty()) {
+            Box(
+                Modifier.size(0.dp).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = failedNames
+                },
+            )
+        }
         HorizontalDivider(thickness = Dp.Hairline, color = colors.outlineVariant)
         SecondaryScrollableTabRow(
             selectedTabIndex = selectedTabIndex,
