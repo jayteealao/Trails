@@ -326,6 +326,16 @@ class ReaderNoticesTest {
     }
 
     @Test
+    fun `a failed view says no view is kept when nothing else of the article is on the phone`() {
+        assertEquals(
+            ReaderBody.ArchivePending(ArchiveViewNotice.FAILED, othersKept = false),
+            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, downloadFailed = false, hasText = false, othersKept = false),
+        )
+        assertEquals(NO_VIEW_KEPT_LINE, archiveViewFailedLine(ArchiveRetryState.Idle, othersKept = false))
+        assertFalse("other views are kept" in NO_VIEW_KEPT_LINE)
+    }
+
+    @Test
     fun `each archive-view notice has its approved words`() {
         assertEquals("Archiving this view", ArchiveViewNotice.ARCHIVING.title)
         assertEquals(
