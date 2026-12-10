@@ -122,6 +122,18 @@ class WebTabState(private val articleUrl: String, private var online: Boolean) {
     var slow by mutableStateOf(false)
         private set
 
+    /** The attempt whose slow notice the person put away; that attempt is not marked slow again. */
+    private var keptWaitingAttempt = -1
+
+    /**
+     * The person chose to keep waiting on the page of the current attempt: the slow notice goes,
+     * the page shows as far as it has loaded, and this attempt is not marked slow again.
+     */
+    fun keepWaiting() {
+        keptWaitingAttempt = attempt
+        slow = false
+    }
+
     /**
      * Follows the load of [attempt]: while [loading], waits [SLOW_PAGE_MS] and then marks the page
      * slow, unless the attempt changed or failed meanwhile; once not loading, clears the mark.
@@ -134,7 +146,7 @@ class WebTabState(private val articleUrl: String, private var online: Boolean) {
             return
         }
         delay(SLOW_PAGE_MS)
-        if (attempt == this.attempt && failure == null && !slow) {
+        if (attempt == this.attempt && failure == null && !slow && attempt != keptWaitingAttempt) {
             slow = true
             Timber.i("web_tab slow: still loading after %d ms, site=%s", SLOW_PAGE_MS, siteOf(url))
         }
