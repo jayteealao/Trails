@@ -904,6 +904,30 @@ class FirestoreSyncManagerTest {
     }
 
     @Test
+    fun `a slow new-save upload does not hold back the store of live tags`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
+        val uploading = CompletableDeferred<Unit>()
+        val finishUpload = CompletableDeferred<Result<Int>>()
+        val article = Article(itemId = "n1", timeUpdated = 700)
+        coEvery { articleDao.getArticleById("n1") } returns article
+        coEvery { firestoreBackupService.backupArticlesPaginated(listOf(article), any(), any(), any()) } coAnswers {
+            uploading.complete(Unit)
+            finishUpload.await()
+        }
+        coEvery { articleDao.mergeRemoteTagRows(any(), any(), any()) } answers { secondArg() }
+
+        val upload = launch { manager.backupArticleNow("n1") }
+        uploading.await()
+        // The upload is still on the network: the tags of another article are stored now.
+        manager.applyRemoteTags("a1", listOf(ArticleTags(itemId = "a1", tag = "ai")))
+
+        coVerify(exactly = 1) { articleDao.mergeRemoteTagRows(listOf("a1"), any(), any()) }
+        assertTrue("the upload is still running", upload.isActive)
+        finishUpload.complete(Result.success(1))
+        upload.join()
+    }
+
+    @Test
     fun `backupArticleNow uploads nothing while a wipe waits`() = runTest {
         every { auth.currentUser } returns signedInUser("u1")
         val release = CompletableDeferred<Unit>()

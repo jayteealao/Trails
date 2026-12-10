@@ -173,16 +173,21 @@ class FirestoreSyncManager @Inject constructor(
     // while the workers run, and overlapping runs would strike an article twice for one
     // failure; a wipe must never interleave with a run that writes the old library back.
     // The one-article upload of a new save (backupArticleNow) and the tag pull do not take
-    // it: they give no strike, and they hold the restore-state gate below, which a wipe takes.
+    // it: they give no strike, and they hold their own gates below, which a wipe takes too.
     private val syncGate = Mutex()
 
     // Held while restore state is written outside a full sync: a page of the full tag restore
-    // (TagRestorer), the library's completion marker, the upload of a new save, or the store of
-    // pulled tags. It is not the sync gate, so a full sync
+    // (TagRestorer), the library's completion marker, or the store of pulled or live tags. It is
+    // held only for short local writes, never across a network call. It is not the sync gate, so a full sync
     // holding that for a whole library does not hold these writes back. Only a wipe must
     // exclude them. Both gates are private: runExclusive takes both, always the sync gate
     // first, and withRestoreStateGate takes only this one, so no path takes them the other way.
     private val restoreStateGate = Mutex()
+
+    // Held for the whole upload of a new save (backupArticleNow), a network call of up to
+    // PUSH_TIMEOUT_MS: new saves upload one at a time, and a wipe waits for the upload in flight,
+    // so none writes the old library back. It holds back no tag store or restore page.
+    private val newSaveGate = Mutex()
 
     // One tag pull at a time, so two pulls never race on the tag cursor. A pull takes no other
     // gate while it reads; it takes the restore-state gate only to store what it read.
@@ -193,14 +198,15 @@ class FirestoreSyncManager @Inject constructor(
     private val pendingWipes = AtomicInteger(0)
 
     /**
-     * Run [block] while no push or restore runs, and start none until it returns. A
-     * restore in progress stops at its next page. "Clear data" and the account-switch
-     * wipe run inside it, so no run can write the cleared library back.
+     * Run [block] while no push, restore or new-save upload runs, and start none until it
+     * returns. A restore in progress stops at its next page. "Clear data" and the account-switch
+     * wipe run inside it, so no run can write the cleared library back. The gates are always
+     * taken in this order: sync, restore state, new save.
      */
     suspend fun <T> runExclusive(block: suspend () -> T): T {
         pendingWipes.incrementAndGet()
         try {
-            return syncGate.withLock { restoreStateGate.withLock { block() } }
+            return syncGate.withLock { restoreStateGate.withLock { newSaveGate.withLock { block() } } }
         } finally {
             pendingWipes.decrementAndGet()
         }
@@ -477,13 +483,14 @@ class FirestoreSyncManager @Inject constructor(
      * signed-in user owns the local library.
      *
      * It does not wait on the sync gate, so a running push or library restore never holds a
-     * new save back. It holds the restore-state gate instead, which a wipe takes too, and
-     * checks the owner first: a waiting wipe or an account switch still stops it. A push that
+     * new save back. It holds the new-save gate instead, which a wipe takes too, and checks the
+     * owner first: a waiting wipe or an account switch still stops it. It holds no gate that a
+     * tag store or a restore page waits on, so a slow upload does not delay them. A push that
      * sends the same article at the same time is harmless: both carry the same version, and
      * [ArticleDao.recordPushResults] stamps only that version. A failure here gives the article
      * no strike; push runs count those.
      */
-    suspend fun backupArticleNow(itemId: String): Result<Unit> = restoreStateGate.withLock {
+    suspend fun backupArticleNow(itemId: String): Result<Unit> = newSaveGate.withLock {
         try {
             val user = auth.currentUser
                 ?: return@withLock Result.failure(IllegalStateException("Not authenticated"))
@@ -1212,8 +1219,7 @@ class FirestoreSyncManager @Inject constructor(
             val pulledRows = remoteTags.values.flatten()
             var keptLocalRemoval = 0
             var newTagCursor = tagCursor
-            val taken = restoreStateGate.withLock {
-                checkStillOwnedBy(user.uid)
+            val taken = withRestoreStateGate(user.uid) {
                 // The read of the local rows, the merge and the write are one transaction, so an
                 // approve or a dismiss made meanwhile is never overwritten by the pulled row.
                 val merged = articleDao.mergeRemoteTagRows(remoteTags.keys.toList(), pulledRows) { local, remote ->
