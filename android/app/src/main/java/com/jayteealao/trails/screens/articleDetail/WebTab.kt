@@ -214,7 +214,7 @@ internal fun slowPageLine(hasCopy: Boolean, followedLink: Boolean, copyIsText: B
 }
 
 /** The space between the top of the Web tab and the slow-page notice (`space-6`). */
-private val SLOW_NOTICE_TOP = 24.dp
+private val SLOW_NOTICE_TOP = 32.dp
 
 /**
  * The quiet notice over a page that is slow to load: it offers the saved copy when
