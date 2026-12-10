@@ -768,6 +768,7 @@ fun ArticleDetails(
                     online = online,
                     onOpenInBrowser = onOpenInBrowser,
                     onOpenSavedCopy = copyIndex?.let { index -> onTabSelected?.let { select -> { select(index) } } },
+                    copyIsText = copyIndex == READER_TAB_INDEX,
                 )
             }
             else -> {

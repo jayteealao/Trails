@@ -295,4 +295,11 @@ class WebTabStateTest {
         assertEquals(SLOW_PAGE_LINE_COPY, slowPageLine(hasCopy = true, followedLink = false))
         assertEquals(SLOW_PAGE_LINE_NO_COPY, slowPageLine(hasCopy = false, followedLink = false))
     }
+
+    @Test
+    fun `when the only copy is the Reader text, the notice names the text`() {
+        assertEquals(SLOW_PAGE_LINE_TEXT, slowPageLine(hasCopy = true, followedLink = false, copyIsText = true))
+        assertEquals(READ_THE_TEXT, savedCopyLabel(copyIsText = true))
+        assertEquals(OPEN_SAVED_COPY, savedCopyLabel(copyIsText = false))
+    }
 }
