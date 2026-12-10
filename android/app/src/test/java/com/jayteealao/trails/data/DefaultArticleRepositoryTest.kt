@@ -90,6 +90,28 @@ class DefaultArticleRepositoryTest {
     }
 
     @Test
+    fun `opening articles one after another starts one tag pull in 30 s`() = runTest(testDispatcher) {
+        var now = 1_000_000L
+        val throttled = ArticleRepositoryImpl(
+            context = context,
+            articleDao = articleDao,
+            firestoreSyncManager = firestoreSyncManager,
+            coroutineScope = CoroutineScope(SupervisorJob() + testDispatcher),
+            summaryScheduler = mockk(relaxed = true),
+        )
+        throttled.nowMs = { now }
+
+        throttled.pullRecentTags()
+        now += 5_000
+        throttled.pullRecentTags()
+        now += RECENT_TAG_PULL_GAP_MS
+        throttled.pullRecentTags()
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { firestoreSyncManager.pullTagChanges() }
+    }
+
+    @Test
     fun `pockets delegates to articleDao getArticlesWithTags`() {
         val pagingSource = mockk<PagingSource<Int, ArticleItem>>()
         every { articleDao.getArticlesWithTags() } returns pagingSource
