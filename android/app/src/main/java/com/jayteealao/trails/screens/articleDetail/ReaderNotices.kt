@@ -425,14 +425,26 @@ fun ReaderBodyView(
         ReaderBody.Loading -> ReaderSkeleton(modifier.fillMaxSize())
         // The notice scrolls, so a large font or a short window never hides its words, and its
         // offset from the top shrinks on a short window (a phone in landscape).
-        is ReaderBody.Notice -> ReaderNotice(body.kind, modifier.fillMaxSize(), retry = body.retry, onRetry = onRetry)
-        is ReaderBody.ArchivePending -> ArchiveViewNoticeView(
-            body.notice,
-            modifier.fillMaxSize(),
-            retry = body.retry,
-            othersKept = body.othersKept,
-            onRetry = onRetry,
-            onReadText = onReadText,
-        )
+        // The reading column keeps its own top space (NOTICE_TOP_OFFSET), deeper than other notices.
+        is ReaderBody.Notice -> BoxWithConstraints(modifier.fillMaxSize()) {
+            ReaderNotice(
+                body.kind,
+                Modifier.fillMaxSize(),
+                topOffset = noticeTopOffset(maxHeight),
+                retry = body.retry,
+                onRetry = onRetry,
+            )
+        }
+        is ReaderBody.ArchivePending -> BoxWithConstraints(modifier.fillMaxSize()) {
+            ArchiveViewNoticeView(
+                body.notice,
+                Modifier.fillMaxSize(),
+                topOffset = noticeTopOffset(maxHeight),
+                retry = body.retry,
+                othersKept = body.othersKept,
+                onRetry = onRetry,
+                onReadText = onReadText,
+            )
+        }
     }
 }
