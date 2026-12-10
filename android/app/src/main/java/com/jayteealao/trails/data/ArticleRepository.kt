@@ -174,13 +174,13 @@ interface ArticleRepository: Syncable {
      * Pulls the tags the backend wrote for recent articles now, in the background, without
      * waiting on a running sync. A failure is logged; the sync worker pulls again later.
      */
-    fun pullRecentTags() {}
+    fun pullRecentTags()
 
     /**
      * Keeps the tags of [itemId] live from the backend while the caller collects, so tags
      * written while the article is open show at once. Returns when the caller is cancelled.
      */
-    suspend fun watchRemoteTags(itemId: String) {}
+    suspend fun watchRemoteTags(itemId: String)
 
     /** Stores [article]; an article with the same address that is stored already comes back as it is. */
     suspend fun saveNewArticle(article: Article): SavedArticle
