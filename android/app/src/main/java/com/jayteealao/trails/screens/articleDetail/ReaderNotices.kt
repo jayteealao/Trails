@@ -110,8 +110,14 @@ sealed interface ReaderBody {
     data object Text : ReaderBody
     data object Loading : ReaderBody
 
-    /** The notice of an archive tab whose archive is not on the phone yet. */
-    data class ArchivePending(val notice: ArchiveViewNotice) : ReaderBody
+    /**
+     * The notice of an archive tab whose archive is not on the phone yet. [retry] is where a
+     * retry of the archive stands, for [ArchiveViewNotice.FAILED] only.
+     */
+    data class ArchivePending(
+        val notice: ArchiveViewNotice,
+        val retry: ArchiveRetryState = ArchiveRetryState.Idle,
+    ) : ReaderBody
 
     /**
      * A notice alone; the skeleton is [Loading], the first read of an open. [retry] is where a
@@ -241,13 +247,29 @@ fun archiveTabBodyFor(content: String?, loadFailed: Boolean): ReaderBody = when 
  * could-not-open notice when its download failed; "This view could not be archived" when the
  * run ended without it; "Waiting for connection" while offline; else "Archiving this view",
  * offering the Reader tab when the article [hasText]. The tab shows its archive once it lands.
+ * A retry that is on its way ([retry]) makes a failed view one that is being archived again.
  */
-fun pendingArchiveBodyFor(load: ArchiveTabLoad, downloadFailed: Boolean, hasText: Boolean): ReaderBody = when {
+fun pendingArchiveBodyFor(
+    load: ArchiveTabLoad,
+    downloadFailed: Boolean,
+    hasText: Boolean,
+    retry: ArchiveRetryState = ArchiveRetryState.Idle,
+): ReaderBody = when {
     downloadFailed -> ReaderBody.Notice(ReaderNoticeKind.UNREADABLE)
-    load == ArchiveTabLoad.FAILED -> ReaderBody.ArchivePending(ArchiveViewNotice.FAILED)
+    load == ArchiveTabLoad.FAILED && !retry.isTrying -> ReaderBody.ArchivePending(ArchiveViewNotice.FAILED, retry)
     load == ArchiveTabLoad.WAITING -> ReaderBody.ArchivePending(ArchiveViewNotice.WAITING_FOR_CONNECTION)
     hasText -> ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING_TEXT_READY)
     else -> ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING)
+}
+
+/**
+ * The line of the failed archive-view notice for [retry]: why a retry was not sent, or that the
+ * page cannot be archived again, else the notice's own line.
+ */
+internal fun archiveViewFailedLine(retry: ArchiveRetryState): String = when (retry) {
+    is ArchiveRetryState.NotSent -> failedNoticeLine(retry)
+    ArchiveRetryState.NotRetryable -> "This page can’t be archived again. Read it on the Reader or Web tab."
+    else -> ArchiveViewNotice.FAILED.line
 }
 
 /** The 24-unit outline icons of the notices, in the stroke of the tab icons. */
@@ -339,20 +361,22 @@ fun ReaderNotice(
 /**
  * The notice of an archive tab whose archive is not on the phone yet, laid out as a
  * [ReaderNotice]. "Archiving this view" with the text ready offers "Read the text" ([onReadText]);
- * the failed notice offers Try again ([onRetry]).
+ * the failed notice offers Try again ([onRetry]) when the page can be archived again, and its line
+ * says where the last retry stands ([archiveViewFailedLine]).
  */
 @Composable
 fun ArchiveViewNoticeView(
     notice: ArchiveViewNotice,
     modifier: Modifier = Modifier,
     topOffset: Dp = NOTICE_TOP_OFFSET,
+    retry: ArchiveRetryState = ArchiveRetryState.Idle,
     onRetry: (() -> Unit)? = null,
     onReadText: (() -> Unit)? = null,
 ) {
     val action: (@Composable () -> Unit)? = when {
         notice == ArchiveViewNotice.ARCHIVING_TEXT_READY && onReadText != null ->
             { { Button(onClick = onReadText) { Text("Read the text") } } }
-        notice == ArchiveViewNotice.FAILED && onRetry != null ->
+        notice == ArchiveViewNotice.FAILED && onRetry != null && retry != ArchiveRetryState.NotRetryable ->
             { { Button(onClick = onRetry) { Text("Try again") } } }
         else -> null
     }
@@ -360,7 +384,7 @@ fun ArchiveViewNoticeView(
         icon = notice.icon,
         isError = notice.isError,
         title = notice.title,
-        line = notice.line,
+        line = if (notice == ArchiveViewNotice.FAILED) archiveViewFailedLine(retry) else notice.line,
         modifier = modifier,
         topOffset = topOffset,
         action = action,
@@ -474,7 +498,13 @@ fun ReaderBodyView(
         is ReaderBody.ArchivePending -> BoxWithConstraints(modifier.fillMaxSize()) {
             val topOffset = noticeTopOffset(maxHeight)
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                ArchiveViewNoticeView(body.notice, topOffset = topOffset, onRetry = onRetry, onReadText = onReadText)
+                ArchiveViewNoticeView(
+                    body.notice,
+                    topOffset = topOffset,
+                    retry = body.retry,
+                    onRetry = onRetry,
+                    onReadText = onReadText,
+                )
             }
         }
     }
