@@ -105,6 +105,9 @@ fun expectedArchiveKeys(
  * on the phone → [ArchiveTabLoad.READY]; its download failed → [ArchiveTabLoad.FAILED]; not ready
  * on the server once the run ended `partial`, `failed` or `abandoned` → [ArchiveTabLoad.FAILED];
  * else on its way → [ArchiveTabLoad.LOADING], or [ArchiveTabLoad.WAITING] while not [online].
+ * The [shown] kinds (the tabs the screen showed for this article since it opened) keep their
+ * tab: one no longer expected and not ready, a kind the run did not make, is
+ * [ArchiveTabLoad.FAILED], so no tab vanishes from under the person while the article is open.
  */
 fun archiveTabLoads(
     localKeys: Collection<String>,
@@ -114,13 +117,15 @@ fun archiveTabLoads(
     online: Boolean,
     savedAtMs: Long,
     nowMs: Long,
+    shown: Collection<String> = emptyList(),
 ): Map<String, ArchiveTabLoad> {
     val expected = expectedArchiveKeys(remote, status, savedAtMs, nowMs)
-    return tabArchiveKeys(localKeys, remote, expected).associateWith { key ->
+    return tabArchiveKeys(localKeys, remote, expected + shown).associateWith { key ->
         when {
             key in localKeys -> ArchiveTabLoad.READY
             downloads[key] == ArchiveDownload.FAILED -> ArchiveTabLoad.FAILED
             status in FAILED_RUN_STATUSES && remote[key]?.isReady != true -> ArchiveTabLoad.FAILED
+            key !in expected && remote[key]?.isReady != true -> ArchiveTabLoad.FAILED
             !online -> ArchiveTabLoad.WAITING
             else -> ArchiveTabLoad.LOADING
         }

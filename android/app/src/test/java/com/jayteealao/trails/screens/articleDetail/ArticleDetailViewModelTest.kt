@@ -186,7 +186,7 @@ class ArticleDetailViewModelTest {
     }
 
     @Test
-    fun tabs_ofANewSaveWithNoStatus_closeAtTheEndOfTheWindow_andTheSelectionGoesToTheReader() = runTest(scheduler) {
+    fun tabs_ofANewSaveWithNoStatus_turnFailedAtTheEndOfTheWindow_andKeepTheSelection() = runTest(scheduler) {
         val savedAt = 1_000_000_000_000L
         coEvery { articleRepository.getArticleById("new") } returns Article(
             itemId = "new", url = "https://example.com/new", givenUrl = "https://example.com/new",
@@ -206,13 +206,20 @@ class ArticleDetailViewModelTest {
         viewModel.setSelectedTab(FIRST_ARCHIVE_TAB_INDEX)
         runCurrent()
 
-        // The window closes with no status from the server: the tabs go, at the same time for
-        // the screen and for the selection.
+        // The window closes with no status from the server: the tabs stay where they were, as
+        // failed, the same for the screen and for the selection, which does not move.
         advanceTimeBy(60_000 + 2_000)
         runCurrent()
+        assertEquals(expected, viewModel.state.value.tabArchiveKeys)
+        assertEquals(expected, viewModel.getAvailableArchiveTypes().map { it.archiveKey })
+        assertTrue(viewModel.state.value.archiveTabLoads.values.all { it == ArchiveTabLoad.FAILED })
+        assertEquals(FIRST_ARCHIVE_TAB_INDEX, viewModel.state.value.selectedTabIndex)
+
+        // Opening the article again is where they go.
+        viewModel.getArticle("new")
+        advanceTimeBy(1)
+        runCurrent()
         assertEquals(emptyList<String>(), viewModel.state.value.tabArchiveKeys)
-        assertEquals(emptyList<String>(), viewModel.getAvailableArchiveTypes().map { it.archiveKey })
-        assertEquals(READER_TAB_INDEX, viewModel.state.value.selectedTabIndex)
         collectJob.cancel()
     }
 
