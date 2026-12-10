@@ -39,8 +39,11 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -179,6 +182,37 @@ class ArticleDetailViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { articleRepository.watchRemoteTags(any()) }
+        collectJob.cancel()
+    }
+
+    @Test
+    fun tabs_ofANewSaveWithNoStatus_closeAtTheEndOfTheWindow_andTheSelectionGoesToTheReader() = runTest(scheduler) {
+        val savedAt = 1_000_000_000_000L
+        coEvery { articleRepository.getArticleById("new") } returns Article(
+            itemId = "new", url = "https://example.com/new", givenUrl = "https://example.com/new",
+            timeAdded = savedAt,
+        )
+        val viewModel = buildViewModel()
+        // 14 minutes after the save, on the test's clock.
+        val start = currentTime
+        viewModel.clock = { savedAt + RECENT_SAVE_WINDOW_MS - 60_000 + (currentTime - start) }
+        val collectJob: Job = viewModel.state.onEach { }.launchIn(this)
+
+        viewModel.getArticle("new")
+        runCurrent()
+        val expected = viewModel.state.value.tabArchiveKeys
+        assertTrue("every kind is expected while the window is open", expected.isNotEmpty())
+        assertEquals(expected, viewModel.getAvailableArchiveTypes().map { it.archiveKey })
+        viewModel.setSelectedTab(FIRST_ARCHIVE_TAB_INDEX)
+        runCurrent()
+
+        // The window closes with no status from the server: the tabs go, at the same time for
+        // the screen and for the selection.
+        advanceTimeBy(60_000 + 2_000)
+        runCurrent()
+        assertEquals(emptyList<String>(), viewModel.state.value.tabArchiveKeys)
+        assertEquals(emptyList<String>(), viewModel.getAvailableArchiveTypes().map { it.archiveKey })
+        assertEquals(READER_TAB_INDEX, viewModel.state.value.selectedTabIndex)
         collectJob.cancel()
     }
 

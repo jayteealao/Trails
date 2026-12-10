@@ -24,6 +24,7 @@ import io.yumemi.tartlet.Store
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -77,8 +78,24 @@ internal const val RECENT_SAVE_WINDOW_MS: Long = 15L * 60 * 1000
  */
 internal fun savedRecently(timeAdded: Long, now: Long): Boolean {
     if (timeAdded <= 0) return false
-    val addedMillis = if (timeAdded < 100_000_000_000L) timeAdded * 1000 else timeAdded
-    return now - addedMillis <= RECENT_SAVE_WINDOW_MS
+    return now - savedAtMillis(timeAdded) <= RECENT_SAVE_WINDOW_MS
+}
+
+/** How long after a time edge of the tabs they are worked out again. */
+private const val EDGE_MARGIN_MS = 1_000L
+
+/** [timeAdded] in milliseconds: old rows hold seconds. */
+private fun savedAtMillis(timeAdded: Long): Long = if (timeAdded < 100_000_000_000L) timeAdded * 1000 else timeAdded
+
+/**
+ * The moments after [now] at which the tabs of an article saved at [timeAdded] change by time
+ * alone: the end of [RECENT_SAVE_WINDOW_MS] and of [WAITING_CAP_MILLIS], in order.
+ */
+internal fun tabTimeEdges(timeAdded: Long, now: Long): List<Long> {
+    if (timeAdded <= 0) return emptyList()
+    val savedAt = savedAtMillis(timeAdded)
+    // savedRecently holds through the window's last millisecond; savedLongAgo starts after the cap.
+    return listOf(savedAt + RECENT_SAVE_WINDOW_MS + 1, savedAt + WAITING_CAP_MILLIS + 1).filter { it > now }
 }
 
 /** What the last read of the ranked local text archives found. */
@@ -95,6 +112,14 @@ class ArticleDetailViewModel @Inject constructor(
     private val archiveRetryClient: ArchiveRetryClient,
     @Dispatcher(TrailsDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
 ): ViewModel(), Store<ArticleDetailState, ArticleDetailEvent> {
+
+    /** The wall clock; tests set their own. */
+    internal var clock: () -> Long = System::currentTimeMillis
+
+    // The time the tabs and the Reader are worked out at. It moves when an article loads and at
+    // each edge of tabTimeEdges, so the published tabs and the ones the ViewModel selects from
+    // are always worked out at the same time.
+    private val _nowMs = MutableStateFlow(clock())
 
     // Tartlet Store implementation - Event handling
     private val _event = MutableSharedFlow<ArticleDetailEvent>()
@@ -161,7 +186,7 @@ class ArticleDetailViewModel @Inject constructor(
     }
 
     // Tartlet Store implementation - Consolidated state
-    private val _state = combine(articleGroupFlow, archiveGroupFlow, noticeGroupFlow, _downloadStates) { ag, arc, ng, downloads ->
+    private val _state = combine(articleGroupFlow, archiveGroupFlow, noticeGroupFlow, _downloadStates, _nowMs) { ag, arc, ng, downloads, nowMs ->
         val localKeys = arc.localArchives.map { it.archiveKey }.toSet()
         // Every archive the article will get has a tab from the save on, each with its state.
         val loads = archiveTabLoads(
@@ -171,7 +196,7 @@ class ArticleDetailViewModel @Inject constructor(
             status = ng.articleStatus,
             online = ng.online,
             savedAtMs = ag.article?.timeAdded ?: 0L,
-            nowMs = System.currentTimeMillis(),
+            nowMs = nowMs,
         )
         val tabKeys = loads.keys.toList()
         val pending = tabKeys.filterNot { it in localKeys }.toSet()
@@ -192,7 +217,7 @@ class ArticleDetailViewModel @Inject constructor(
             online = ng.online,
             articleStatus = ng.articleStatus,
             selectedArchiveLoadFailed = ng.selectedArchiveLoadFailed,
-            readerBody = readerBodyFor(readerSignals(ag, arc, ng)),
+            readerBody = readerBodyFor(readerSignals(ag, arc, ng, nowMs)),
             archiveRow = archiveRowFor(
                 hasText = !ag.article?.text.isNullOrBlank(),
                 status = ng.articleStatus,
@@ -333,6 +358,21 @@ class ArticleDetailViewModel @Inject constructor(
         Timber.d("loadArchives($itemId) — starting")
         archiveObserverJob?.cancel()
         archiveObserverJob = viewModelScope.launch(ioDispatcher) {
+            val timeAdded = _article.value?.takeIf { it.itemId == itemId }?.timeAdded ?: 0L
+            _nowMs.value = clock()
+            // The expected tabs change by time alone at the edges of the save windows: work them
+            // out again there, moving the selection first, as an arriving archive does.
+            launch {
+                for (edge in tabTimeEdges(timeAdded, _nowMs.value)) {
+                    // A second past the edge, so a timer that wakes a little early still finds it passed.
+                    delay((edge - clock()).coerceAtLeast(0L) + EDGE_MARGIN_MS)
+                    val now = clock()
+                    if (now < edge) continue
+                    keepSelectionOnItsArchive(tabKeysWith(nowMs = now))
+                    _nowMs.value = now
+                }
+            }
+
             // Show local archives immediately if any exist
             val existingArchives = localArchiveDao.getArchivesForArticle(itemId)
             if (existingArchives.isNotEmpty()) {
@@ -343,8 +383,7 @@ class ArticleDetailViewModel @Inject constructor(
 
             // A new save gets its tags while it is open: keep them live from the backend until
             // the screen moves on (this job ends with the screen or another article).
-            val timeAdded = _article.value?.takeIf { it.itemId == itemId }?.timeAdded ?: 0L
-            if (savedRecently(timeAdded, System.currentTimeMillis())) {
+            if (savedRecently(timeAdded, _nowMs.value)) {
                 launch {
                     try {
                         articleRepository.watchRemoteTags(itemId)
@@ -516,7 +555,7 @@ class ArticleDetailViewModel @Inject constructor(
             .toSet()
 
     /** What the Reader body is decided from; see [readerBodyFor]. */
-    private fun readerSignals(ag: ArticleGroup, arc: ArchiveGroup, ng: NoticeGroup): ReaderSignals {
+    private fun readerSignals(ag: ArticleGroup, arc: ArchiveGroup, ng: NoticeGroup, nowMs: Long): ReaderSignals {
         val localKeys = arc.localArchives.map { it.archiveKey }.toSet()
         fun isText(key: String) = ArchiveType.fromArchiveKey(key)?.providesText == true
         return ReaderSignals(
@@ -530,7 +569,7 @@ class ArticleDetailViewModel @Inject constructor(
             localTextBlank = ng.localText == LocalText.BLANK,
             localTextUnreadable = ng.localText == LocalText.UNREADABLE,
             articleStatus = ng.articleStatus,
-            savedLongAgo = savedLongAgo(ag.article?.timeAdded ?: 0L, System.currentTimeMillis()),
+            savedLongAgo = savedLongAgo(ag.article?.timeAdded ?: 0L, nowMs),
             retry = ng.retryOf(ag.article?.itemId),
         )
     }
@@ -568,9 +607,10 @@ class ArticleDetailViewModel @Inject constructor(
         local: List<String> = _localArchives.value.map { it.archiveKey },
         remote: Map<String, ArchiveStatus> = _remoteArchives.value,
         status: String? = _articleStatus.value,
+        nowMs: Long = _nowMs.value,
     ): List<String> {
         val savedAt = _article.value?.timeAdded ?: 0L
-        return tabArchiveKeys(local, remote, expectedArchiveKeys(remote, status, savedAt, System.currentTimeMillis()))
+        return tabArchiveKeys(local, remote, expectedArchiveKeys(remote, status, savedAt, nowMs))
     }
 
     private fun archiveTypesOf(tabKeys: List<String>): List<ArchiveType> =
