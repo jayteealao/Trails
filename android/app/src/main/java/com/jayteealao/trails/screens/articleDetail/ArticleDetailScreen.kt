@@ -45,6 +45,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.constraintlayout.compose.ConstraintLayout
 import androidx.constraintlayout.compose.Dimension
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.google.accompanist.web.AccompanistWebViewClient
 import com.google.accompanist.web.WebContent
 import com.google.accompanist.web.WebView
@@ -732,13 +736,21 @@ private fun TabMark(failed: Boolean, waiting: Boolean = false) {
     )
 }
 
-/** Whether the system turned animations off (the animator duration scale is 0): reduced motion. */
+/**
+ * Whether the system turned animations off (the animator duration scale is 0): reduced motion.
+ * It is read again each time the screen resumes, so a change made in the system settings while
+ * the article is open takes hold on return.
+ */
 @Composable
 private fun rememberAnimationsOff(): Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    fun read() = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    var off by remember(context) { mutableStateOf(read()) }
+    LifecycleResumeEffect(context) {
+        off = read()
+        onPauseOrDispose {}
     }
+    return off
 }
 
 @Composable
