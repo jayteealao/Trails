@@ -62,8 +62,14 @@ enum class ArchiveTabLoad {
     /** On its way, but the phone is offline: the arc, read out as "waiting for connection". */
     WAITING,
 
-    /** The run ended without it, or its download failed: the circled "!". */
+    /** The run ended without it: the circled "!" and the failed notice. */
     FAILED,
+
+    /** It is ready on the server but its download to the phone failed: the circled "!" and the could-not-open notice. */
+    DOWNLOAD_FAILED;
+
+    /** Either kind of failure: the tab shows the circled "!" and is read out as failed. */
+    val failed: Boolean get() = this == FAILED || this == DOWNLOAD_FAILED
 }
 
 /** The statuses of a run that is still making archives. */
@@ -102,7 +108,7 @@ fun expectedArchiveKeys(
 
 /**
  * The state of each archive tab ([tabArchiveKeys] over [localKeys], [remote] and the expected kinds):
- * on the phone → [ArchiveTabLoad.READY]; its download failed → [ArchiveTabLoad.FAILED]; not ready
+ * on the phone → [ArchiveTabLoad.READY]; its download failed → [ArchiveTabLoad.DOWNLOAD_FAILED]; not ready
  * on the server once the run ended `partial`, `failed` or `abandoned` → [ArchiveTabLoad.FAILED];
  * else on its way → [ArchiveTabLoad.LOADING], or [ArchiveTabLoad.WAITING] while not [online].
  * The [shown] kinds (the tabs the screen showed for this article since it opened) keep their
@@ -123,7 +129,7 @@ fun archiveTabLoads(
     return tabArchiveKeys(localKeys, remote, expected + shown).associateWith { key ->
         when {
             key in localKeys -> ArchiveTabLoad.READY
-            downloads[key] == ArchiveDownload.FAILED -> ArchiveTabLoad.FAILED
+            downloads[key] == ArchiveDownload.FAILED -> ArchiveTabLoad.DOWNLOAD_FAILED
             status in FAILED_RUN_STATUSES && remote[key]?.isReady != true -> ArchiveTabLoad.FAILED
             key !in expected && remote[key]?.isReady != true -> ArchiveTabLoad.FAILED
             !online -> ArchiveTabLoad.WAITING

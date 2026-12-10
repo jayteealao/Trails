@@ -223,6 +223,10 @@ class ArticleDetailViewModelTest {
         collectJob.cancel()
     }
 
+    /** The archive tabs whose archive is not on the phone. */
+    private fun ArticleDetailState.notOnThePhone(): Set<String> =
+        archiveTabLoads.filterValues { it != ArchiveTabLoad.READY }.keys
+
     @After
     fun tearDown() {
         clearAllMocks()
@@ -1034,7 +1038,7 @@ class ArticleDetailViewModelTest {
         // Readability and SingleFile are ready on the server: their tabs show now, in the fixed
         // order; Monolith is still being made and has no tab yet.
         assertEquals(listOf(ArchiveType.READABILITY, ArchiveType.SINGLEFILE), viewModel.getAvailableArchiveTypes())
-        assertEquals(setOf("readability", "singlefile"), viewModel.state.value.pendingArchiveKeys)
+        assertEquals(setOf("readability", "singlefile"), viewModel.state.value.notOnThePhone())
         assertEquals(
             listOf("Reader", "Web", "Readability", "SingleFile"),
             detailTabsFor(viewModel.state.value.tabArchiveKeys).map { it.label },
@@ -1051,7 +1055,7 @@ class ArticleDetailViewModelTest {
         advanceUntilIdle()
         assertEquals(FIRST_ARCHIVE_TAB_INDEX, viewModel.state.value.selectedTabIndex)
         assertEquals("readability text", viewModel.state.value.selectedArchiveContent)
-        assertEquals(setOf("singlefile"), viewModel.state.value.pendingArchiveKeys)
+        assertEquals(setOf("singlefile"), viewModel.state.value.notOnThePhone())
     }
 
     @Test
@@ -1063,7 +1067,7 @@ class ArticleDetailViewModelTest {
 
         val viewModel = openWithoutText()
 
-        assertEquals(setOf("singlefile"), viewModel.state.value.failedArchiveKeys)
+        assertEquals(ArchiveTabLoad.DOWNLOAD_FAILED, viewModel.state.value.archiveTabLoads["singlefile"])
     }
 
     // ----- Try again on a failed archive -----

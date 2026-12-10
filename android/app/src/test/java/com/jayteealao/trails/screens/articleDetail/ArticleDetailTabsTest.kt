@@ -125,7 +125,7 @@ class ArticleDetailTabsTest {
     @Test
     fun `a failed download is failed even while the run goes on`() {
         val tabs = loads(remote = mapOf("monolith" to ready), downloads = mapOf("monolith" to ArchiveDownload.FAILED), status = "processing")
-        assertEquals(ArchiveTabLoad.FAILED, tabs.getValue("monolith"))
+        assertEquals(ArchiveTabLoad.DOWNLOAD_FAILED, tabs.getValue("monolith"))
         assertEquals(ArchiveTabLoad.LOADING, tabs.getValue("markdown"))
     }
 
