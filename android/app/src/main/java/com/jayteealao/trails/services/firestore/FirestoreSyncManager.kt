@@ -1260,9 +1260,15 @@ class FirestoreSyncManager @Inject constructor(
      * ([mergeRemoteTag]), the way a tag pull stores them, without moving the tag cursor: the
      * next pull still reads every article. It runs under the restore-state gate with the
      * owner checks of a push, and does nothing while a wipe waits or after an account switch.
+     * [openedBy] is the account whose backend produced [rows] (the signed-in one when null); when
+     * another account is signed in now, nothing is stored.
      */
-    internal suspend fun applyRemoteTags(itemId: String, rows: List<ArticleTags>) {
-        val uid = auth.currentUser?.uid ?: return
+    internal suspend fun applyRemoteTags(
+        itemId: String,
+        rows: List<ArticleTags>,
+        openedBy: String? = null,
+    ) {
+        val uid = openedBy ?: auth.currentUser?.uid ?: return
         try {
             withRestoreStateGate(uid) { mergeRemoteTags(itemId, rows.filter { it.itemId == itemId }) }
         } catch (e: SyncAbortedException) {
@@ -1277,9 +1283,12 @@ class FirestoreSyncManager @Inject constructor(
      * the backoff of [retryWithBackoff]. It returns only when the caller is cancelled.
      */
     suspend fun observeAndApplyTags(itemId: String) {
+        // The rows belong to the account signed in when the listener opened: after an account
+        // switch, the owner check of the store refuses them instead of checking the new account.
+        val uid = auth.currentUser?.uid ?: return
         firestoreBackupService.observeArticleTags(itemId)
             .retryWithBackoff("tag listener of $itemId")
-            .collect { rows -> applyRemoteTags(itemId, rows) }
+            .collect { rows -> applyRemoteTags(itemId, rows, openedBy = uid) }
     }
 
     /**
