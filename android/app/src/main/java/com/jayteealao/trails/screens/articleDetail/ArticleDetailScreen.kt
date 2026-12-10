@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -604,7 +605,7 @@ fun ArticleDetailTabRow(
             containerColor = colors.surface,
             contentColor = colors.onSurfaceVariant,
             edgePadding = 16.dp,
-            minTabWidth = 90.dp,
+            minTabWidth = TAB_MIN_WIDTH,
             indicator = {
                 TabRowDefaults.SecondaryIndicator(
                     modifier = Modifier
@@ -638,6 +639,9 @@ internal fun tabAccessibleName(label: String, load: ArchiveTabLoad): String = wh
 
 /** The size of a tab mark (`size-icon-sm`) and its offset from the tab's top-end corner (`space-2`). */
 private val TAB_MARK_SIZE = 18.dp
+
+/** The narrowest a tab of the row is (`size-tab-min`). */
+private val TAB_MIN_WIDTH = 90.dp
 private val TAB_MARK_OFFSET = 8.dp
 
 /** The time of one turn of the loading arc, and of the mark's fade when its archive lands. */
@@ -661,6 +665,9 @@ private fun ArticleDetailTab(tab: DetailTab, selected: Boolean, load: ArchiveTab
             selected = selected,
             onClick = onClick,
             modifier = Modifier
+                // The box does not pass the row's minimum tab width on, so the tab takes it
+                // itself: it fills its slot, and its icon and label stay centred over the indicator.
+                .widthIn(min = TAB_MIN_WIDTH)
                 .height(64.dp)
                 // A ready tab is named by its label; any other state is named with the label.
                 .then(
