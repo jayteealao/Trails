@@ -205,8 +205,6 @@ fun ArticleDetailContent(
             selectedArchiveContent = state.selectedArchiveContent,
             readerBody = state.readerBody,
             selectedArchiveLoadFailed = state.selectedArchiveLoadFailed,
-            pendingArchiveKeys = state.pendingArchiveKeys,
-            failedArchiveKeys = state.failedArchiveKeys,
             archiveTabLoads = state.archiveTabLoads,
             archiveRetry = state.archiveRetry,
             online = state.online,
@@ -606,7 +604,7 @@ fun ArticleDetailTabRow(
     val colors = MaterialTheme.colorScheme
     // A tab that turns failed is read out once, even when focus is elsewhere; ready tabs are not,
     // so a run that lands six archives does not chatter.
-    val failedLabels = tabs.filter { tab -> tab.archiveType?.let { loads[it.archiveKey] } == ArchiveTabLoad.FAILED }
+    val failedLabels = tabs.filter { tab -> tab.archiveType?.let { loads[it.archiveKey] }?.failed == true }
         .map { it.label }
     val failedNames = if (failedLabels.isEmpty()) "" else "Could not archive: ${failedLabels.joinToString()}"
     Column(modifier = modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
@@ -653,7 +651,7 @@ internal fun tabAccessibleName(label: String, load: ArchiveTabLoad): String = wh
     ArchiveTabLoad.READY -> label
     ArchiveTabLoad.LOADING -> "$label, loading"
     ArchiveTabLoad.WAITING -> "$label, waiting for connection"
-    ArchiveTabLoad.FAILED -> "$label, failed"
+    ArchiveTabLoad.FAILED, ArchiveTabLoad.DOWNLOAD_FAILED -> "$label, failed"
 }
 
 /** The size of a tab mark (`size-icon-sm`) and its offset from the tab's top-end corner (`space-2`). */
@@ -712,7 +710,7 @@ private fun ArticleDetailTab(tab: DetailTab, selected: Boolean, load: ArchiveTab
             enter = fadeIn(tween(TAB_MARK_FADE_MS)),
             exit = fadeOut(tween(TAB_MARK_FADE_MS)),
         ) {
-            TabMark(failed = load == ArchiveTabLoad.FAILED, waiting = load == ArchiveTabLoad.WAITING)
+            TabMark(failed = load.failed, waiting = load == ArchiveTabLoad.WAITING)
         }
     }
 }
@@ -777,8 +775,6 @@ fun ArticleDetails(
     selectedArchiveContent: String? = null,
     readerBody: ReaderBody = ReaderBody.Loading,
     selectedArchiveLoadFailed: Boolean = false,
-    pendingArchiveKeys: Set<String> = emptySet(),
-    failedArchiveKeys: Set<String> = emptySet(),
     archiveTabLoads: Map<String, ArchiveTabLoad> = emptyMap(),
     archiveRetry: ArchiveRetryState = ArchiveRetryState.Idle,
     online: Boolean = true,
@@ -810,14 +806,12 @@ fun ArticleDetails(
             else -> {
                 val archiveType = tabs.getOrNull(targetIndex)?.archiveType
                 if (archiveType != null) {
-                    if (archiveType.archiveKey in pendingArchiveKeys) {
+                    val load = archiveTabLoads[archiveType.archiveKey]
+                    if (load != null && load != ArchiveTabLoad.READY) {
                         // The archive is not on the phone yet: on its way, waiting or failed.
-                        val load = archiveTabLoads[archiveType.archiveKey]
-                            ?: if (online) ArchiveTabLoad.LOADING else ArchiveTabLoad.WAITING
                         ReaderBodyView(
                             body = pendingArchiveBodyFor(
                                 load = load,
-                                downloadFailed = archiveType.archiveKey in failedArchiveKeys,
                                 hasText = !article.text.isNullOrBlank(),
                                 retry = archiveRetry,
                                 // The Reader text or another archive is on the phone.

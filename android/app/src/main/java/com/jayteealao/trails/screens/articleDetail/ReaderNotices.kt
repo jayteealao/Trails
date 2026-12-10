@@ -258,12 +258,11 @@ fun archiveTabBodyFor(content: String?, loadFailed: Boolean): ReaderBody = when 
  */
 fun pendingArchiveBodyFor(
     load: ArchiveTabLoad,
-    downloadFailed: Boolean,
     hasText: Boolean,
     retry: ArchiveRetryState = ArchiveRetryState.Idle,
     othersKept: Boolean = true,
 ): ReaderBody = when {
-    downloadFailed -> ReaderBody.Notice(ReaderNoticeKind.UNREADABLE)
+    load == ArchiveTabLoad.DOWNLOAD_FAILED -> ReaderBody.Notice(ReaderNoticeKind.UNREADABLE)
     load == ArchiveTabLoad.FAILED && !retry.isTrying ->
         ReaderBody.ArchivePending(ArchiveViewNotice.FAILED, retry, othersKept)
     load == ArchiveTabLoad.WAITING -> ReaderBody.ArchivePending(ArchiveViewNotice.WAITING_FOR_CONNECTION)

@@ -207,11 +207,8 @@ class ArticleDetailViewModel @Inject constructor(
         )
         val tabKeys = loads.keys.toList()
         shownTabKeys = loads.filterValues { it != ArchiveTabLoad.READY }.keys.toList()
-        val pending = tabKeys.filterNot { it in localKeys }.toSet()
         ArticleDetailState(
             tabArchiveKeys = tabKeys,
-            pendingArchiveKeys = pending,
-            failedArchiveKeys = pending.filter { downloads[it] == ArchiveDownload.FAILED }.toSet(),
             archiveTabLoads = loads,
             article = ag.article,
             selectedTabIndex = ag.selectedTabIndex,

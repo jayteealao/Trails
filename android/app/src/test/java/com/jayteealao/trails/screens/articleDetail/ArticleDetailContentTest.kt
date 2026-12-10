@@ -122,7 +122,6 @@ class ArticleDetailContentTest {
                         selectedTabIndex = FIRST_ARCHIVE_TAB_INDEX,
                         articleStatus = "processing",
                         tabArchiveKeys = listOf("readability"),
-                        pendingArchiveKeys = setOf("readability"),
                         archiveTabLoads = mapOf("readability" to load),
                     ),
                     article = Article(

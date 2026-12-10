@@ -276,24 +276,24 @@ class ReaderNoticesTest {
     fun `a tab whose archive is not on the phone says it is archiving, waiting or failed`() {
         assertEquals(
             ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING),
-            pendingArchiveBodyFor(ArchiveTabLoad.LOADING, downloadFailed = false, hasText = false),
+            pendingArchiveBodyFor(ArchiveTabLoad.LOADING, hasText = false),
         )
         assertEquals(
             ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING_TEXT_READY),
-            pendingArchiveBodyFor(ArchiveTabLoad.LOADING, downloadFailed = false, hasText = true),
+            pendingArchiveBodyFor(ArchiveTabLoad.LOADING, hasText = true),
         )
         assertEquals(
             ReaderBody.ArchivePending(ArchiveViewNotice.WAITING_FOR_CONNECTION),
-            pendingArchiveBodyFor(ArchiveTabLoad.WAITING, downloadFailed = false, hasText = true),
+            pendingArchiveBodyFor(ArchiveTabLoad.WAITING, hasText = true),
         )
         assertEquals(
             ReaderBody.ArchivePending(ArchiveViewNotice.FAILED),
-            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, downloadFailed = false, hasText = false),
+            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, hasText = false),
         )
         // A download that failed keeps the could-not-open notice.
         assertEquals(
             ReaderBody.Notice(ReaderNoticeKind.UNREADABLE),
-            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, downloadFailed = true, hasText = false),
+            pendingArchiveBodyFor(ArchiveTabLoad.DOWNLOAD_FAILED, hasText = false),
         )
     }
 
@@ -302,13 +302,12 @@ class ReaderNoticesTest {
         val notSent = ArchiveRetryState.NotSent(RetryFailure.OFFLINE)
         assertEquals(
             ReaderBody.ArchivePending(ArchiveViewNotice.FAILED, notSent),
-            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, downloadFailed = false, hasText = false, retry = notSent),
+            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, hasText = false, retry = notSent),
         )
         assertEquals(
             ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING),
             pendingArchiveBodyFor(
                 ArchiveTabLoad.FAILED,
-                downloadFailed = false,
                 hasText = false,
                 retry = ArchiveRetryState.Sending(),
             ),
@@ -329,7 +328,7 @@ class ReaderNoticesTest {
     fun `a failed view says no view is kept when nothing else of the article is on the phone`() {
         assertEquals(
             ReaderBody.ArchivePending(ArchiveViewNotice.FAILED, othersKept = false),
-            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, downloadFailed = false, hasText = false, othersKept = false),
+            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, hasText = false, othersKept = false),
         )
         assertEquals(NO_VIEW_KEPT_LINE, archiveViewFailedLine(ArchiveRetryState.Idle, othersKept = false))
         assertFalse("other views are kept" in NO_VIEW_KEPT_LINE)
