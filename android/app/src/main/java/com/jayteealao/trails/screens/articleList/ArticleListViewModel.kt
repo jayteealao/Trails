@@ -178,11 +178,18 @@ class ArticleListViewModel @Inject constructor(
 
     override val state: StateFlow<ArticleListState> = _state
 
+    /**
+     * The list came to the screen: on open, and on each return to it (from an article, from
+     * another app). Tags the backend wrote meanwhile, the app open or closed, show now, not at
+     * the next sync run; the repository starts at most one pull in 30 s.
+     */
+    fun onShown() {
+        articleRepository.pullRecentTags()
+    }
+
     init {
         viewModelScope.launch(ioDispatcher) {
             articleRepository.synchronize() //TODO: remove to activity
-            // Tags the backend wrote while the app was closed show now, not at the next sync run.
-            articleRepository.pullRecentTags()
         }
 
         viewModelScope.launch {

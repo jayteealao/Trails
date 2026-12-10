@@ -121,10 +121,10 @@ class ArticleListViewModelTest {
     }
 
     @Test
-    fun `opening the list pulls the new tags once`() = runTest {
+    fun `the list pulls the new tags each time it is shown, not on creation`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
-        ArticleListViewModel(
+        val viewModel = ArticleListViewModel(
             articleRepository = articleRepository,
             libraryStatus = libraryStatus,
             unfurlers = { unfurler },
@@ -132,8 +132,12 @@ class ArticleListViewModelTest {
             networkMonitor = mockk<NetworkMonitor> { every { isOnline } returns flowOf(true) },
         )
         advanceUntilIdle()
+        io.mockk.verify(exactly = 0) { articleRepository.pullRecentTags() }
 
-        io.mockk.verify(exactly = 1) { articleRepository.pullRecentTags() }
+        // Shown on open, then again on a return from an article: each asks for a pull.
+        viewModel.onShown()
+        viewModel.onShown()
+        io.mockk.verify(exactly = 2) { articleRepository.pullRecentTags() }
     }
 
     /** A ViewModel on [dispatcher], and every event it sends. */

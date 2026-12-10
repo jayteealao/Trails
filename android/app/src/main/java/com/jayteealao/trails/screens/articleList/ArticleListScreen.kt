@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.jayteealao.trails.R
@@ -108,6 +109,11 @@ fun ArticleListScreen(
 
     // Create ViewStore from ViewModel
     val viewStore = rememberViewStore { articleListViewModel }
+
+    LifecycleResumeEffect(articleListViewModel) {
+        articleListViewModel.onShown()
+        onPauseOrDispose {}
+    }
 
     // Collect paging flows separately (not part of consolidated state)
     val articles = articleListViewModel.articles.collectAsLazyPagingItems()
