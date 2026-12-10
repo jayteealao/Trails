@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jayteealao.trails.screens.components.TRY_AGAIN
 import com.jayteealao.trails.screens.theme.piazzollaFont
 
 /**
@@ -343,7 +344,7 @@ fun ReaderNotice(
 ) {
     val action: (@Composable () -> Unit)? =
         if (kind == ReaderNoticeKind.FAILED && onRetry != null && retry != ArchiveRetryState.NotRetryable) {
-            { Button(onClick = onRetry) { Text("Try again") } }
+            { Button(onClick = onRetry) { Text(TRY_AGAIN) } }
         } else {
             null
         }
@@ -377,7 +378,7 @@ fun ArchiveViewNoticeView(
         notice == ArchiveViewNotice.ARCHIVING_TEXT_READY && onReadText != null ->
             { { Button(onClick = onReadText) { Text("Read the text") } } }
         notice == ArchiveViewNotice.FAILED && onRetry != null && retry != ArchiveRetryState.NotRetryable ->
-            { { Button(onClick = onRetry) { Text("Try again") } } }
+            { { Button(onClick = onRetry) { Text(TRY_AGAIN) } } }
         else -> null
     }
     NoticeLayout(
