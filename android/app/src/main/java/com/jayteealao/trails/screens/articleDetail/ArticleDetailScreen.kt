@@ -783,6 +783,11 @@ fun ArticleDetails(
                                 downloadFailed = archiveType.archiveKey in failedArchiveKeys,
                                 hasText = !article.text.isNullOrBlank(),
                                 retry = archiveRetry,
+                                // The Reader text or another archive is on the phone.
+                                othersKept = !article.text.isNullOrBlank() ||
+                                    archiveTabLoads.any { (key, tabLoad) ->
+                                        key != archiveType.archiveKey && tabLoad == ArchiveTabLoad.READY
+                                    },
                             ),
                             text = "",
                             onRetry = onRetry,
