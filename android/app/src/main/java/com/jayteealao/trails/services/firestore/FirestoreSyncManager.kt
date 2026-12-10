@@ -13,7 +13,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.jayteealao.trails.common.di.ApplicationScope
 import com.jayteealao.trails.data.account.LocalDataOwner
-import com.jayteealao.trails.data.archive.listenerBackoffMs
+import com.jayteealao.trails.common.retryWithBackoff
 import com.jayteealao.trails.data.local.database.Article
 import com.jayteealao.trails.data.local.database.computeNormalizedUrl
 import com.jayteealao.trails.data.local.database.ArticleDao
@@ -31,8 +31,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.retryWhen
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -1276,16 +1274,11 @@ class FirestoreSyncManager @Inject constructor(
      * Keep the tags of one article ([itemId]) live while the caller collects: each snapshot of
      * its backend tag docs is stored through [applyRemoteTags]. A listener error (a read denied
      * before the article reached the backend, a dropped connection) listens again after
-     * [listenerBackoffMs]. It returns only when the caller is cancelled.
+     * the backoff of [retryWithBackoff]. It returns only when the caller is cancelled.
      */
     suspend fun observeAndApplyTags(itemId: String) {
         firestoreBackupService.observeArticleTags(itemId)
-            .retryWhen { cause, attempt ->
-                if (cause is CancellationException) return@retryWhen false
-                Timber.w(cause, "tag listener of %s failed; listening again", itemId)
-                delay(listenerBackoffMs(attempt))
-                true
-            }
+            .retryWithBackoff("tag listener of $itemId")
             .collect { rows -> applyRemoteTags(itemId, rows) }
     }
 
