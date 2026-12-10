@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 /** Most rows one local search returns. */
@@ -172,7 +173,9 @@ interface ArticleRepository: Syncable {
 
     /**
      * Pulls the tags the backend wrote for recent articles now, in the background, without
-     * waiting on a running sync. A failure is logged; the sync worker pulls again later.
+     * waiting on a running sync. A call within [RECENT_TAG_PULL_GAP_MS] of the last pull it
+     * started does nothing: the live listener of an open article covers that article meanwhile.
+     * A failure is logged; the sync worker pulls again later.
      */
     fun pullRecentTags()
 
@@ -210,6 +213,13 @@ class ArticleRepositoryImpl @Inject constructor(
     private val summaryScheduler: ArticleSummaryScheduler,
     private val restoreWorkScheduler: RestoreWorkScheduler = RestoreWorkScheduler(context),
 ) : ArticleRepository {
+
+    /** The wall clock of the tag pull throttle; tests set their own. */
+    internal var nowMs: () -> Long = System::currentTimeMillis
+
+    // When the last tag pull on open started: opening articles one after another starts one
+    // pull, not one each (each reads up to the recent articles' tags).
+    private val lastTagPullAtMs = AtomicLong(Long.MIN_VALUE)
 
 //    override fun pockets(): PagingSource<Int, ArticleItem> = pocketDao.getArticles()
     override fun pockets(): PagingSource<Int, ArticleItem> = articleDao.getArticlesWithTags()
@@ -511,6 +521,10 @@ class ArticleRepositoryImpl @Inject constructor(
         firestoreSyncManager.backupArticleNow(itemId)
 
     override fun pullRecentTags() {
+        val now = nowMs()
+        val last = lastTagPullAtMs.get()
+        if (last != Long.MIN_VALUE && now - last < RECENT_TAG_PULL_GAP_MS) return
+        if (!lastTagPullAtMs.compareAndSet(last, now)) return
         coroutineScope.launch {
             try {
                 firestoreSyncManager.pullTagChanges()
@@ -536,3 +550,5 @@ class ArticleRepositoryImpl @Inject constructor(
     ) = articleDao.updateUnfurledDetails(itemId, title, url, image, hasImage, excerpt, normalizedUrl)
 }
 
+/** The least time between two tag pulls started on open: 30 s. */
+internal const val RECENT_TAG_PULL_GAP_MS = 30_000L
