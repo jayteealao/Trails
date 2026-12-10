@@ -10,34 +10,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.jayteealao.trails.screens.components.Notice
+import com.jayteealao.trails.screens.components.NoticeAction
+import com.jayteealao.trails.screens.components.NoticeActionStyle
 import com.jayteealao.trails.screens.components.TRY_AGAIN
-import com.jayteealao.trails.screens.theme.piazzollaFont
 
 /**
  * A quiet notice that the Reader shows in place of text: a title and one line. Every notice but
@@ -324,46 +314,38 @@ val ReaderNoticeKind.icon: ImageVector
         ReaderNoticeKind.FAILED, ReaderNoticeKind.UNREADABLE -> ReaderNoticeIcons.Failed
     }
 
-private val NoticeTitleStyle = TextStyle(
-    fontFamily = piazzollaFont,
-    fontWeight = FontWeight.SemiBold,
-    fontSize = 20.sp,
-    lineHeight = 26.sp,
-    lineBreak = LineBreak.Heading,
-)
-
 /** The widths of the skeleton lines, as fractions of the reading column. */
 private val SkeletonLineWidths = listOf(0.92f, 1f, 0.84f, 1f, 0.96f, 0.70f, 1f, 0.88f, 1f, 0.60f)
 
 /**
- * A quiet notice in the reading column: a [NOTICE_ICON_SIZE] outline icon, a title and one line, centred
- * [topOffset] from the top (96 dp, less on a short window). The words carry the state, so the icon is hidden from screen readers; the block
- * is a polite live region, so a notice that changes while the Reader is open is read out. The
- * failed notice offers Try again under its line when [onRetry] is given and the page can be
- * archived again; the button is outside the live region, so a screen reader reaches it on its own.
+ * A quiet notice in the reading column, drawn by the shared [Notice]: an outline icon, a title and
+ * one line, its offset from the top shrinking on a short window, a polite live region that scrolls
+ * when a large font needs it. The failed notice offers Try again under its line when [onRetry] is
+ * given and the page can be archived again; the button is outside the live region, so a screen
+ * reader reaches it on its own.
  */
 @Composable
 fun ReaderNotice(
     kind: ReaderNoticeKind,
     modifier: Modifier = Modifier,
-    topOffset: Dp = NOTICE_TOP_OFFSET,
+    topOffset: Dp? = null,
     retry: ArchiveRetryState = ArchiveRetryState.Idle,
     onRetry: (() -> Unit)? = null,
 ) {
-    val action: (@Composable () -> Unit)? =
+    val actions =
         if (kind == ReaderNoticeKind.FAILED && onRetry != null && retry != ArchiveRetryState.NotRetryable) {
-            { Button(onClick = onRetry) { Text(TRY_AGAIN) } }
+            listOf(NoticeAction(TRY_AGAIN, NoticeActionStyle.FILLED, onRetry))
         } else {
-            null
+            emptyList()
         }
-    NoticeLayout(
+    Notice(
         icon = kind.icon,
-        isError = kind.isError,
         title = kind.title,
-        line = if (kind == ReaderNoticeKind.FAILED) failedNoticeLine(retry) else kind.line,
+        text = if (kind == ReaderNoticeKind.FAILED) failedNoticeLine(retry) else kind.line,
         modifier = modifier,
+        isError = kind.isError,
+        actions = actions,
         topOffset = topOffset,
-        action = action,
     )
 }
 
@@ -377,84 +359,28 @@ fun ReaderNotice(
 fun ArchiveViewNoticeView(
     notice: ArchiveViewNotice,
     modifier: Modifier = Modifier,
-    topOffset: Dp = NOTICE_TOP_OFFSET,
+    topOffset: Dp? = null,
     retry: ArchiveRetryState = ArchiveRetryState.Idle,
     othersKept: Boolean = true,
     onRetry: (() -> Unit)? = null,
     onReadText: (() -> Unit)? = null,
 ) {
-    val action: (@Composable () -> Unit)? = when {
+    val actions = when {
         notice == ArchiveViewNotice.ARCHIVING_TEXT_READY && onReadText != null ->
-            { { Button(onClick = onReadText) { Text("Read the text") } } }
+            listOf(NoticeAction(READ_THE_TEXT, NoticeActionStyle.FILLED, onReadText))
         notice == ArchiveViewNotice.FAILED && onRetry != null && retry != ArchiveRetryState.NotRetryable ->
-            { { Button(onClick = onRetry) { Text(TRY_AGAIN) } } }
-        else -> null
+            listOf(NoticeAction(TRY_AGAIN, NoticeActionStyle.FILLED, onRetry))
+        else -> emptyList()
     }
-    NoticeLayout(
+    Notice(
         icon = notice.icon,
-        isError = notice.isError,
         title = notice.title,
-        line = if (notice == ArchiveViewNotice.FAILED) archiveViewFailedLine(retry, othersKept) else notice.line,
+        text = if (notice == ArchiveViewNotice.FAILED) archiveViewFailedLine(retry, othersKept) else notice.line,
         modifier = modifier,
+        isError = notice.isError,
+        actions = actions,
         topOffset = topOffset,
-        action = action,
     )
-}
-
-@Composable
-private fun NoticeLayout(
-    icon: ImageVector,
-    isError: Boolean,
-    title: String,
-    line: String,
-    modifier: Modifier,
-    topOffset: Dp,
-    action: (@Composable () -> Unit)?,
-) {
-    val colors = MaterialTheme.colorScheme
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(horizontal = readerSidePadding(maxWidth))
-                .padding(top = topOffset)
-                .widthIn(max = NOTICE_MAX_WIDTH),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Column(
-                modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(NOTICE_ICON_SIZE),
-                    tint = if (isError) colors.error else colors.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = title,
-                    style = NoticeTitleStyle,
-                    color = colors.onBackground,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = line,
-                    style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading),
-                    color = colors.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            if (action != null) {
-                // 40 dp to look at; the button itself adds the 48 dp touch target.
-                Spacer(Modifier.height(12.dp))
-                action()
-                Spacer(Modifier.height(24.dp))
-            }
-        }
-    }
 }
 
 /**
@@ -499,24 +425,14 @@ fun ReaderBodyView(
         ReaderBody.Loading -> ReaderSkeleton(modifier.fillMaxSize())
         // The notice scrolls, so a large font or a short window never hides its words, and its
         // offset from the top shrinks on a short window (a phone in landscape).
-        is ReaderBody.Notice -> BoxWithConstraints(modifier.fillMaxSize()) {
-            val topOffset = noticeTopOffset(maxHeight)
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                ReaderNotice(body.kind, topOffset = topOffset, retry = body.retry, onRetry = onRetry)
-            }
-        }
-        is ReaderBody.ArchivePending -> BoxWithConstraints(modifier.fillMaxSize()) {
-            val topOffset = noticeTopOffset(maxHeight)
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                ArchiveViewNoticeView(
-                    body.notice,
-                    topOffset = topOffset,
-                    retry = body.retry,
-                    othersKept = body.othersKept,
-                    onRetry = onRetry,
-                    onReadText = onReadText,
-                )
-            }
-        }
+        is ReaderBody.Notice -> ReaderNotice(body.kind, modifier.fillMaxSize(), retry = body.retry, onRetry = onRetry)
+        is ReaderBody.ArchivePending -> ArchiveViewNoticeView(
+            body.notice,
+            modifier.fillMaxSize(),
+            retry = body.retry,
+            othersKept = body.othersKept,
+            onRetry = onRetry,
+            onReadText = onReadText,
+        )
     }
 }
