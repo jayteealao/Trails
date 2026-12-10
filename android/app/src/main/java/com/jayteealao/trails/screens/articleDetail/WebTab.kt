@@ -142,7 +142,9 @@ fun ArticleWebView(
                     )
                     if (tab.slow && loading) {
                         WebTabSlowNotice(
-                            onOpenSavedCopy = onOpenSavedCopy.takeIf { !tab.followedLink },
+                            onOpenSavedCopy = onOpenSavedCopy,
+                            followedLink = tab.followedLink,
+                            onBack = tab::backToArticle,
                             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
                         )
                     }
@@ -169,26 +171,47 @@ internal const val SLOW_PAGE_TITLE = "The page is slow to load"
 internal const val SLOW_PAGE_LINE_COPY = "It keeps loading here. The saved copy is ready to read now."
 internal const val SLOW_PAGE_LINE_NO_COPY =
     "It keeps loading here. No saved copy is ready yet; the archive tabs show what is on its way."
+internal const val SLOW_PAGE_LINE_LINK = "It keeps loading here. Go back to the article page, or wait for this one."
 internal const val OPEN_SAVED_COPY = "Open the saved copy"
+internal const val BACK_TO_PAGE = "Back to the page"
+
+/**
+ * The line of the slow-page notice: on a page a link led to, it makes no claim about saved copies,
+ * since the copies are of the article page; else it says whether a saved copy is ready ([hasCopy]).
+ */
+internal fun slowPageLine(hasCopy: Boolean, followedLink: Boolean): String = when {
+    followedLink -> SLOW_PAGE_LINE_LINK
+    hasCopy -> SLOW_PAGE_LINE_COPY
+    else -> SLOW_PAGE_LINE_NO_COPY
+}
 
 /** The space between the top of the Web tab and the slow-page notice (`space-6`). */
 private val SLOW_NOTICE_TOP = 24.dp
 
 /**
  * The quiet notice over a page that is slow to load: it offers the saved copy when
- * [onOpenSavedCopy] is given, else points to the archive tabs. The page keeps loading under it.
+ * [onOpenSavedCopy] is given, else points to the archive tabs. On a page that a link led to
+ * ([followedLink]) it offers the way back to the article page ([onBack]) instead. The page keeps
+ * loading under it.
  */
 @Composable
-fun WebTabSlowNotice(onOpenSavedCopy: (() -> Unit)?, modifier: Modifier = Modifier) {
+fun WebTabSlowNotice(
+    onOpenSavedCopy: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    followedLink: Boolean = false,
+    onBack: () -> Unit = {},
+) {
+    val copy = onOpenSavedCopy.takeIf { !followedLink }
     Notice(
         icon = ReaderNoticeIcons.Waiting,
         title = SLOW_PAGE_TITLE,
-        text = if (onOpenSavedCopy != null) SLOW_PAGE_LINE_COPY else SLOW_PAGE_LINE_NO_COPY,
+        text = slowPageLine(hasCopy = copy != null, followedLink = followedLink),
         modifier = modifier,
         isError = false,
         topOffset = SLOW_NOTICE_TOP,
         actions = listOfNotNull(
-            onOpenSavedCopy?.let { NoticeAction(OPEN_SAVED_COPY, NoticeActionStyle.FILLED, it) },
+            copy?.let { NoticeAction(OPEN_SAVED_COPY, NoticeActionStyle.FILLED, it) },
+            if (followedLink) NoticeAction(BACK_TO_PAGE, NoticeActionStyle.TEXT, onBack) else null,
         ),
     )
 }

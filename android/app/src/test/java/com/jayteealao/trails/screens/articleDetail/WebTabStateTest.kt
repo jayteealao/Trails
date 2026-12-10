@@ -261,4 +261,13 @@ class WebTabStateTest {
         assertEquals(1, state.attempt)
         assertFalse(state.slow)
     }
+
+    @Test
+    fun `a slow page a link led to makes no claim about saved copies`() {
+        assertEquals(SLOW_PAGE_LINE_LINK, slowPageLine(hasCopy = true, followedLink = true))
+        assertEquals(SLOW_PAGE_LINE_LINK, slowPageLine(hasCopy = false, followedLink = true))
+        assertFalse("saved copy" in SLOW_PAGE_LINE_LINK)
+        assertEquals(SLOW_PAGE_LINE_COPY, slowPageLine(hasCopy = true, followedLink = false))
+        assertEquals(SLOW_PAGE_LINE_NO_COPY, slowPageLine(hasCopy = false, followedLink = false))
+    }
 }
