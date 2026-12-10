@@ -27,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -1042,6 +1043,25 @@ class FirestoreSyncManagerTest {
         )
 
         guarded.applyRemoteTags("a1", listOf(ArticleTags(itemId = "a1", tag = "ai")))
+
+        coVerify(exactly = 0) { articleDao.mergeRemoteTagRows(any(), any(), any()) }
+    }
+
+    @Test
+    fun `the live tag listener stores nothing of the account it opened for once another signs in`() = runTest {
+        val user = signedInUser("u1")
+        every { auth.currentUser } returns user
+        val rows = kotlinx.coroutines.flow.MutableSharedFlow<List<ArticleTags>>()
+        every { firestoreBackupService.observeArticleTags("a1") } returns rows
+        coEvery { articleDao.mergeRemoteTagRows(any(), any(), any()) } answers { secondArg() }
+
+        val listening = launch { manager.observeAndApplyTags("a1") }
+        runCurrent()
+        // Another account signs in while the article screen still listens to u1's tags.
+        every { auth.currentUser } returns signedInUser("u2")
+        rows.emit(listOf(ArticleTags(itemId = "a1", tag = "ai")))
+        runCurrent()
+        listening.cancel()
 
         coVerify(exactly = 0) { articleDao.mergeRemoteTagRows(any(), any(), any()) }
     }
