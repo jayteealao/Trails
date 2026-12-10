@@ -43,12 +43,11 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -651,7 +650,7 @@ private const val TAB_MARK_FADE_MS = 150
  */
 @Composable
 private fun ArticleDetailTab(tab: DetailTab, selected: Boolean, load: ArchiveTabLoad, onClick: () -> Unit) {
-    val iconAlpha by animateFloatAsState(
+    val iconAlpha = animateFloatAsState(
         targetValue = if (load == ArchiveTabLoad.LOADING || load == ArchiveTabLoad.WAITING) 0.6f else 1f,
         animationSpec = tween(TAB_MARK_FADE_MS),
         label = "tabIconAlpha",
@@ -670,7 +669,7 @@ private fun ArticleDetailTab(tab: DetailTab, selected: Boolean, load: ArchiveTab
             selectedContentColor = MaterialTheme.colorScheme.primary,
             unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ) {
-            Icon(tab.icon, contentDescription = null, modifier = Modifier.size(24.dp).alpha(iconAlpha))
+            Icon(tab.icon, contentDescription = null, modifier = Modifier.size(24.dp).graphicsLayer { alpha = iconAlpha.value })
             Spacer(Modifier.height(2.dp))
             Text(
                 text = tab.label,
@@ -703,21 +702,23 @@ private fun TabMark(failed: Boolean) {
         return
     }
     val turning = !rememberAnimationsOff()
-    val angle = if (turning) {
+    // The angle is a State read only in the layer block, so each frame redraws the layer and
+    // never recomposes the tab.
+    val angle: State<Float>? = if (turning) {
         rememberInfiniteTransition(label = "tabMark").animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(TAB_MARK_TURN_MS, easing = LinearEasing)),
             label = "tabMarkTurn",
-        ).value
+        )
     } else {
-        0f
+        null
     }
     Icon(
         ArchiveTabIcons.LoadingMark,
         contentDescription = null,
         tint = colors.onSurfaceVariant,
-        modifier = Modifier.size(TAB_MARK_SIZE).graphicsLayer { rotationZ = angle },
+        modifier = Modifier.size(TAB_MARK_SIZE).graphicsLayer { rotationZ = angle?.value ?: 0f },
     )
 }
 
