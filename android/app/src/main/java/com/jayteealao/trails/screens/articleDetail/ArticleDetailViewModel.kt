@@ -121,6 +121,12 @@ class ArticleDetailViewModel @Inject constructor(
     // are always worked out at the same time.
     private val _nowMs = MutableStateFlow(clock())
 
+    // The archive tabs the screen showed not ready for the open article since it opened, and that
+    // article. Such a tab keeps its place until the article opens again, so a kind the run did not
+    // make does not vanish under the person.
+    @Volatile private var shownTabKeys: List<String> = emptyList()
+    @Volatile private var shownTabsOf: String? = null
+
     // Tartlet Store implementation - Event handling
     private val _event = MutableSharedFlow<ArticleDetailEvent>()
     override val event: SharedFlow<ArticleDetailEvent> = _event.asSharedFlow()
@@ -197,8 +203,10 @@ class ArticleDetailViewModel @Inject constructor(
             online = ng.online,
             savedAtMs = ag.article?.timeAdded ?: 0L,
             nowMs = nowMs,
+            shown = shownTabsFor(ag.article?.itemId),
         )
         val tabKeys = loads.keys.toList()
+        shownTabKeys = loads.filterValues { it != ArchiveTabLoad.READY }.keys.toList()
         val pending = tabKeys.filterNot { it in localKeys }.toSet()
         ArticleDetailState(
             tabArchiveKeys = tabKeys,
@@ -238,6 +246,12 @@ class ArticleDetailViewModel @Inject constructor(
     // Actions
     fun getArticle(itemId: String) {
         retries.onReopen(itemId)
+        // Opening the article again is where tabs of kinds the run did not make go; the selection
+        // moves off them first.
+        val now = clock()
+        keepSelectionOnItsArchive(tabKeysWith(nowMs = now, keepShown = false))
+        shownTabsOf = null
+        _nowMs.value = now
         // Tags the backend wrote since the last sync show now, not at the next sync run.
         articleRepository.pullRecentTags()
 
@@ -608,9 +622,20 @@ class ArticleDetailViewModel @Inject constructor(
         remote: Map<String, ArchiveStatus> = _remoteArchives.value,
         status: String? = _articleStatus.value,
         nowMs: Long = _nowMs.value,
+        keepShown: Boolean = true,
     ): List<String> {
         val savedAt = _article.value?.timeAdded ?: 0L
-        return tabArchiveKeys(local, remote, expectedArchiveKeys(remote, status, savedAt, nowMs))
+        val shown = if (keepShown) shownTabsFor(_article.value?.itemId) else emptyList()
+        return tabArchiveKeys(local, remote, expectedArchiveKeys(remote, status, savedAt, nowMs) + shown)
+    }
+
+    /** The tabs shown for [itemId] since it opened; none for another article. */
+    private fun shownTabsFor(itemId: String?): List<String> {
+        if (itemId != shownTabsOf) {
+            shownTabsOf = itemId
+            shownTabKeys = emptyList()
+        }
+        return shownTabKeys
     }
 
     private fun archiveTypesOf(tabKeys: List<String>): List<ArchiveType> =

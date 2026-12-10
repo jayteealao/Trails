@@ -91,7 +91,23 @@ class ArticleDetailTabsTest {
         status: String? = null,
         online: Boolean = true,
         savedAt: Long = justSaved,
-    ) = archiveTabLoads(local, remote, downloads, status, online, savedAt, now)
+        shown: Collection<String> = emptyList(),
+    ) = archiveTabLoads(local, remote, downloads, status, online, savedAt, now, shown)
+
+    @Test
+    fun `a tab shown while the article is open stays, as failed, when the run did not make its kind`() {
+        val tabs = loads(
+            local = listOf("readability"),
+            remote = mapOf("readability" to ready),
+            status = "complete",
+            shown = allKeys,
+        )
+        assertEquals(allKeys.toSet(), tabs.keys)
+        assertEquals(ArchiveTabLoad.READY, tabs["readability"])
+        assertEquals(allKeys.filterNot { it == "readability" }.toSet(), tabs.filterValues { it == ArchiveTabLoad.FAILED }.keys)
+        // A kind still on its way keeps loading.
+        assertEquals(ArchiveTabLoad.LOADING, loads(status = "processing", shown = listOf("monolith"))["monolith"])
+    }
 
     @Test
     fun `a new save shows every archive tab as loading from the moment it is saved`() {
