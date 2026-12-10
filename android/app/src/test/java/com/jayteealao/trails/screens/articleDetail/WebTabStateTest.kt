@@ -263,6 +263,31 @@ class WebTabStateTest {
     }
 
     @Test
+    fun `keep waiting puts the slow notice away for this load only`() = kotlinx.coroutines.test.runTest {
+        val state = WebTabState(ARTICLE, online = true)
+        launch { state.watchLoad(0, loading = true) }
+        advanceTimeBy(SLOW_PAGE_MS + 1)
+        runCurrent()
+        assertTrue(state.slow)
+
+        state.keepWaiting()
+        assertFalse(state.slow)
+        // The same load goes on: the watch runs again and does not mark it slow a second time.
+        launch { state.watchLoad(0, loading = true) }
+        advanceTimeBy(SLOW_PAGE_MS + 1)
+        runCurrent()
+        assertFalse(state.slow)
+
+        // A new load is watched afresh.
+        state.report(0, noAnswer())
+        state.retry()
+        launch { state.watchLoad(1, loading = true) }
+        advanceTimeBy(SLOW_PAGE_MS + 1)
+        runCurrent()
+        assertTrue(state.slow)
+    }
+
+    @Test
     fun `a slow page a link led to makes no claim about saved copies`() {
         assertEquals(SLOW_PAGE_LINE_LINK, slowPageLine(hasCopy = true, followedLink = true))
         assertEquals(SLOW_PAGE_LINE_LINK, slowPageLine(hasCopy = false, followedLink = true))

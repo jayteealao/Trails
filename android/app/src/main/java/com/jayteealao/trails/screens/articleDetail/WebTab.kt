@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.http.SslError
+import android.view.View
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -20,6 +21,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -124,6 +129,17 @@ fun ArticleWebView(
             val loading = loadingState !is LoadingState.Finished
             // Only reads the loading state: the timer never reloads the page.
             LaunchedEffect(tab, tab.attempt, loading) { tab.watchLoad(tab.attempt, loading) }
+            val covered = tab.slow && loading
+            var webView by remember { mutableStateOf<WebView?>(null) }
+            // The page under the slow notice is hidden from screen readers too, so they read only
+            // the notice; it comes back when the notice goes.
+            SideEffect {
+                webView?.importantForAccessibility = if (covered) {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                } else {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                }
+            }
             Column(modifier = modifier) {
                 if (loadingState is LoadingState.Loading) WebTabProgress(loadingState.progress)
                 Box(Modifier.fillMaxSize()) {
@@ -133,6 +149,7 @@ fun ArticleWebView(
                         onCreated = {
                             it.settings.javaScriptEnabled = true
                             it.settings.domStorageEnabled = true
+                            webView = it
                         },
                         onDispose = {
                             it.stopLoading()
@@ -140,11 +157,12 @@ fun ArticleWebView(
                         },
                         client = client,
                     )
-                    if (tab.slow && loading) {
+                    if (covered) {
                         WebTabSlowNotice(
                             onOpenSavedCopy = onOpenSavedCopy,
                             followedLink = tab.followedLink,
                             onBack = tab::backToArticle,
+                            onKeepWaiting = tab::keepWaiting,
                             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
                         )
                     }
@@ -174,6 +192,7 @@ internal const val SLOW_PAGE_LINE_NO_COPY =
 internal const val SLOW_PAGE_LINE_LINK = "It keeps loading here. Go back to the article page, or wait for this one."
 internal const val OPEN_SAVED_COPY = "Open the saved copy"
 internal const val BACK_TO_PAGE = "Back to the page"
+internal const val KEEP_WAITING = "Keep waiting"
 
 /**
  * The line of the slow-page notice: on a page a link led to, it makes no claim about saved copies,
@@ -192,7 +211,8 @@ private val SLOW_NOTICE_TOP = 24.dp
  * The quiet notice over a page that is slow to load: it offers the saved copy when
  * [onOpenSavedCopy] is given, else points to the archive tabs. On a page that a link led to
  * ([followedLink]) it offers the way back to the article page ([onBack]) instead. The page keeps
- * loading under it.
+ * loading under it; "Keep waiting" ([onKeepWaiting]) puts the notice away and shows the page as
+ * far as it has loaded.
  */
 @Composable
 fun WebTabSlowNotice(
@@ -200,6 +220,7 @@ fun WebTabSlowNotice(
     modifier: Modifier = Modifier,
     followedLink: Boolean = false,
     onBack: () -> Unit = {},
+    onKeepWaiting: (() -> Unit)? = null,
 ) {
     val copy = onOpenSavedCopy.takeIf { !followedLink }
     Notice(
@@ -212,6 +233,7 @@ fun WebTabSlowNotice(
         actions = listOfNotNull(
             copy?.let { NoticeAction(OPEN_SAVED_COPY, NoticeActionStyle.FILLED, it) },
             if (followedLink) NoticeAction(BACK_TO_PAGE, NoticeActionStyle.TEXT, onBack) else null,
+            onKeepWaiting?.let { NoticeAction(KEEP_WAITING, NoticeActionStyle.TEXT, it) },
         ),
     )
 }
