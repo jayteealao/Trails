@@ -95,6 +95,7 @@ private class WebTabClient(
  * @param online the phone can reach the internet.
  * @param onOpenInBrowser opens the address that did not load in a browser.
  * @param onOpenSavedCopy opens the saved copy of the page; null when none is ready.
+ * @param copyIsText the saved copy is the Reader text, not a copy of the page.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -104,6 +105,7 @@ fun ArticleWebView(
     online: Boolean = true,
     onOpenInBrowser: (String) -> Unit = {},
     onOpenSavedCopy: (() -> Unit)? = null,
+    copyIsText: Boolean = false,
 ) {
     val tab = remember(url) { WebTabState(url, online) }
     LaunchedEffect(tab, online) { tab.onOnlineChanged(online) }
@@ -118,6 +120,7 @@ fun ArticleWebView(
             onOpenInBrowser = { onOpenInBrowser(failure.url) },
             onBack = tab::backToArticle,
             onOpenSavedCopy = onOpenSavedCopy.takeIf { !tab.followedLink },
+            copyIsText = copyIsText,
             modifier = modifier.fillMaxSize(),
         )
     } else {
@@ -160,6 +163,7 @@ fun ArticleWebView(
                     if (covered) {
                         WebTabSlowNotice(
                             onOpenSavedCopy = onOpenSavedCopy,
+                            copyIsText = copyIsText,
                             followedLink = tab.followedLink,
                             onBack = tab::backToArticle,
                             onKeepWaiting = tab::keepWaiting,
@@ -190,7 +194,12 @@ internal const val SLOW_PAGE_LINE_COPY = "It keeps loading here. The saved copy 
 internal const val SLOW_PAGE_LINE_NO_COPY =
     "It keeps loading here. No saved copy is ready yet; the archive tabs show what is on its way."
 internal const val SLOW_PAGE_LINE_LINK = "It keeps loading here. Go back to the article page, or wait for this one."
+internal const val SLOW_PAGE_LINE_TEXT = "It keeps loading here. The text is ready to read now."
 internal const val OPEN_SAVED_COPY = "Open the saved copy"
+internal const val READ_THE_TEXT = "Read the text"
+
+/** The label of the way to the saved copy: it names the Reader text when that is the copy. */
+internal fun savedCopyLabel(copyIsText: Boolean): String = if (copyIsText) READ_THE_TEXT else OPEN_SAVED_COPY
 internal const val BACK_TO_PAGE = "Back to the page"
 internal const val KEEP_WAITING = "Keep waiting"
 
@@ -198,9 +207,9 @@ internal const val KEEP_WAITING = "Keep waiting"
  * The line of the slow-page notice: on a page a link led to, it makes no claim about saved copies,
  * since the copies are of the article page; else it says whether a saved copy is ready ([hasCopy]).
  */
-internal fun slowPageLine(hasCopy: Boolean, followedLink: Boolean): String = when {
+internal fun slowPageLine(hasCopy: Boolean, followedLink: Boolean, copyIsText: Boolean = false): String = when {
     followedLink -> SLOW_PAGE_LINE_LINK
-    hasCopy -> SLOW_PAGE_LINE_COPY
+    hasCopy -> if (copyIsText) SLOW_PAGE_LINE_TEXT else SLOW_PAGE_LINE_COPY
     else -> SLOW_PAGE_LINE_NO_COPY
 }
 
@@ -218,6 +227,7 @@ private val SLOW_NOTICE_TOP = 24.dp
 fun WebTabSlowNotice(
     onOpenSavedCopy: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    copyIsText: Boolean = false,
     followedLink: Boolean = false,
     onBack: () -> Unit = {},
     onKeepWaiting: (() -> Unit)? = null,
@@ -226,12 +236,12 @@ fun WebTabSlowNotice(
     Notice(
         icon = ReaderNoticeIcons.Waiting,
         title = SLOW_PAGE_TITLE,
-        text = slowPageLine(hasCopy = copy != null, followedLink = followedLink),
+        text = slowPageLine(hasCopy = copy != null, followedLink = followedLink, copyIsText = copyIsText),
         modifier = modifier,
         isError = false,
         topOffset = SLOW_NOTICE_TOP,
         actions = listOfNotNull(
-            copy?.let { NoticeAction(OPEN_SAVED_COPY, NoticeActionStyle.FILLED, it) },
+            copy?.let { NoticeAction(savedCopyLabel(copyIsText), NoticeActionStyle.FILLED, it) },
             if (followedLink) NoticeAction(BACK_TO_PAGE, NoticeActionStyle.TEXT, onBack) else null,
             onKeepWaiting?.let { NoticeAction(KEEP_WAITING, NoticeActionStyle.TEXT, it) },
         ),
@@ -253,6 +263,7 @@ fun WebTabNotice(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenSavedCopy: (() -> Unit)? = null,
+    copyIsText: Boolean = false,
 ) {
     val kind = failure.kind
     val offline = kind == WebFailureKind.OFFLINE
@@ -264,7 +275,7 @@ fun WebTabNotice(
         modifier = modifier,
         isError = !offline,
         actions = buildList {
-            onOpenSavedCopy?.let { add(NoticeAction(OPEN_SAVED_COPY, NoticeActionStyle.FILLED, it)) }
+            onOpenSavedCopy?.let { add(NoticeAction(savedCopyLabel(copyIsText), NoticeActionStyle.FILLED, it)) }
             if (kind.canRetry) {
                 val style = if (onOpenSavedCopy != null) NoticeActionStyle.TEXT else NoticeActionStyle.FILLED
                 add(NoticeAction(TRY_AGAIN, style, onRetry))
