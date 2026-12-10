@@ -693,23 +693,25 @@ private fun ArticleDetailTab(tab: DetailTab, selected: Boolean, load: ArchiveTab
             enter = fadeIn(tween(TAB_MARK_FADE_MS)),
             exit = fadeOut(tween(TAB_MARK_FADE_MS)),
         ) {
-            TabMark(failed = load == ArchiveTabLoad.FAILED)
+            TabMark(failed = load == ArchiveTabLoad.FAILED, waiting = load == ArchiveTabLoad.WAITING)
         }
     }
 }
 
 /**
  * The mark of a tab: the circled "!" in the error colour when [failed], else the open arc in the
- * secondary text colour, turning once a second; it holds still when the system turns animations off.
+ * secondary text colour, turning once a second while the archive is on its way. The arc holds still
+ * while [waiting] for a connection, so an offline phone shows no endless motion, and when the
+ * system turns animations off.
  */
 @Composable
-private fun TabMark(failed: Boolean) {
+private fun TabMark(failed: Boolean, waiting: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     if (failed) {
         Icon(ArchiveTabIcons.FailedMark, contentDescription = null, tint = colors.error, modifier = Modifier.size(TAB_MARK_SIZE))
         return
     }
-    val turning = !rememberAnimationsOff()
+    val turning = !waiting && !rememberAnimationsOff()
     // The angle is a State read only in the layer block, so each frame redraws the layer and
     // never recomposes the tab.
     val angle: State<Float>? = if (turning) {
