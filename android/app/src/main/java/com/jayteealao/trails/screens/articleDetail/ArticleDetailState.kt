@@ -35,6 +35,8 @@ data class ArticleDetailState(
     val readerBody: ReaderBody = ReaderBody.Loading,
     /** The archive status row above the tabs, or null for no row. */
     val archiveRow: ArchiveRow? = null,
+    /** Where a retry of the article's archive stands; the failed archive-view notice shows it. */
+    val archiveRetry: ArchiveRetryState = ArchiveRetryState.Idle,
 )
 
 /**

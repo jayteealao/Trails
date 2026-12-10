@@ -298,6 +298,34 @@ class ReaderNoticesTest {
     }
 
     @Test
+    fun `a failed view carries where its retry stands, and a running retry shows it archiving again`() {
+        val notSent = ArchiveRetryState.NotSent(RetryFailure.OFFLINE)
+        assertEquals(
+            ReaderBody.ArchivePending(ArchiveViewNotice.FAILED, notSent),
+            pendingArchiveBodyFor(ArchiveTabLoad.FAILED, downloadFailed = false, hasText = false, retry = notSent),
+        )
+        assertEquals(
+            ReaderBody.ArchivePending(ArchiveViewNotice.ARCHIVING),
+            pendingArchiveBodyFor(
+                ArchiveTabLoad.FAILED,
+                downloadFailed = false,
+                hasText = false,
+                retry = ArchiveRetryState.Sending(),
+            ),
+        )
+    }
+
+    @Test
+    fun `the failed view line says why a retry did not go and when the page cannot be archived again`() {
+        assertEquals(ArchiveViewNotice.FAILED.line, archiveViewFailedLine(ArchiveRetryState.Idle))
+        assertEquals(
+            failedNoticeLine(ArchiveRetryState.NotSent(RetryFailure.OFFLINE)),
+            archiveViewFailedLine(ArchiveRetryState.NotSent(RetryFailure.OFFLINE)),
+        )
+        assertTrue("can’t be archived again" in archiveViewFailedLine(ArchiveRetryState.NotRetryable))
+    }
+
+    @Test
     fun `each archive-view notice has its approved words`() {
         assertEquals("Archiving this view", ArchiveViewNotice.ARCHIVING.title)
         assertEquals(

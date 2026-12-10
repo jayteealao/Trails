@@ -198,6 +198,7 @@ class ArticleDetailViewModel @Inject constructor(
                 status = ng.articleStatus,
                 retry = ng.retryOf(ag.article?.itemId),
             ),
+            archiveRetry = ng.retryOf(ag.article?.itemId),
         )
     }.stateIn(
         scope = viewModelScope,
