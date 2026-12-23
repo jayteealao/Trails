@@ -903,6 +903,58 @@ class FirestoreSyncManagerTest {
         push.join()
     }
 
+    /**
+     * A push read version 700 of an article; the save flow then wrote 800 and uploaded it while
+     * the push's upload of 700 was still in flight. The remote must end at 800, or the article
+     * must stay unstamped so the next push sends 800: an older snapshot never overwrites a newer
+     * save that is stamped as backed up.
+     */
+    @Test
+    fun `a push of an older version never overwrites a newer save of the same article`() = runTest {
+        every { auth.currentUser } returns signedInUser("u1")
+        val old = Article(itemId = "n1", timeUpdated = 700)
+        val new = Article(itemId = "n1", timeUpdated = 800)
+        var localVersion = 700L
+        var remoteVersion: Long? = null
+        var stamp: Long? = null
+        coEvery { articleDao.recordPushResults(any(), any()) } coAnswers {
+            for ((_, version) in firstArg<Map<String, Long>>()) if (version == localVersion) stamp = version
+        }
+        coEvery { firestoreBackupService.getUserMetaSnapshot() } returns
+            Result.success(FirestoreBackupService.UserMetaSnapshot(isFirstSync = false, lastSyncTimestamp = 500L))
+        coEvery { articleDao.countArticlesModifiedSince(500L, any()) } returns 1
+        coEvery { articleDao.getArticlesModifiedSinceKeyset(500L, any(), any(), any(), 50) } returns listOf(old)
+        coEvery { articleDao.getArticlesNeverBackedUp(any()) } returns emptyList()
+        coEvery { firestoreBackupService.updateLastSyncTimestamp(any()) } returns Result.success(Unit)
+        coEvery { articleDao.getArticleById("n1") } answers { if (localVersion == 800L) new else old }
+        val pushInFlight = CompletableDeferred<Unit>()
+        val pushMayLand = CompletableDeferred<Unit>()
+        coEvery { firestoreBackupService.backupArticlesPaginated(any(), any(), any(), any()) } coAnswers {
+            val sent = firstArg<List<Article>>().single()
+            if (sent.timeUpdated == 700L) {
+                pushInFlight.complete(Unit)
+                pushMayLand.await()
+            }
+            remoteVersion = sent.timeUpdated
+            Result.success(1)
+        }
+
+        val push = launch { manager.pushLocalChanges() }
+        pushInFlight.await()
+        // The save flow writes version 800 and uploads it while the push's 700 is in flight.
+        localVersion = 800L
+        val save = launch { manager.backupArticleNow("n1") }
+        testScheduler.runCurrent()
+        pushMayLand.complete(Unit)
+        push.join()
+        save.join()
+
+        assertTrue(
+            "remote holds $remoteVersion while the stamp says $stamp of local $localVersion",
+            remoteVersion == localVersion || (stamp ?: 0L) < localVersion,
+        )
+    }
+
     @Test
     fun `a slow new-save upload does not hold back the store of live tags`() = runTest {
         every { auth.currentUser } returns signedInUser("u1")

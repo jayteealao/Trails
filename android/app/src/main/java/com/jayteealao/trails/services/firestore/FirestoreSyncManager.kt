@@ -24,6 +24,7 @@ import com.jayteealao.trails.network.ArticleTags
 import com.jayteealao.trails.sync.workers.FirestoreSyncWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -188,6 +189,15 @@ class FirestoreSyncManager @Inject constructor(
     // PUSH_TIMEOUT_MS: new saves upload one at a time, and a wipe waits for the upload in flight,
     // so none writes the old library back. It holds back no tag store or restore page.
     private val newSaveGate = Mutex()
+
+    // Uploads in flight, per article: the articles a push chunk sends (each with the signal that
+    // its chunk is done) and the articles a new save sends. One article never has both in
+    // flight: a chunk leaves out an article a new save is sending, and a new save waits only for
+    // the one chunk that sends its article, then reads the article again. Firestore applies one
+    // client's writes in the order they are made, so the newer version always lands last.
+    private val uploadsLock = Any()
+    private val pushingIds = HashMap<String, CompletableDeferred<Unit>>()
+    private val savingIds = HashSet<String>()
 
     // One tag pull at a time, so two pulls never race on the tag cursor. A pull takes no other
     // gate while it reads; it takes the restore-state gate only to store what it read.
@@ -421,6 +431,26 @@ class FirestoreSyncManager @Inject constructor(
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
     ): SyncRunResult {
         if (chunk.isEmpty()) return SyncRunResult(0, 0)
+        // An article a new save is sending is left out: the save sends its newest version and
+        // stamps it, or leaves it unstamped for the next run. See [pushingIds].
+        val chunkDone = CompletableDeferred<Unit>()
+        val sending = synchronized(uploadsLock) {
+            chunk.filter { it.itemId !in savingIds }.onEach { pushingIds[it.itemId] = chunkDone }
+        }
+        try {
+            return sendChunk(sending, fullPush, onProgress)
+        } finally {
+            synchronized(uploadsLock) { sending.forEach { pushingIds.remove(it.itemId) } }
+            chunkDone.complete(Unit)
+        }
+    }
+
+    private suspend fun sendChunk(
+        chunk: List<Article>,
+        fullPush: Boolean,
+        onProgress: (current: Int, total: Int) -> Unit,
+    ): SyncRunResult {
+        if (chunk.isEmpty()) return SyncRunResult(0, 0)
         val succeeded = mutableListOf<String>()
         val failed = mutableListOf<String>()
         var interruptedBy: Throwable? = null
@@ -485,12 +515,13 @@ class FirestoreSyncManager @Inject constructor(
      * It does not wait on the sync gate, so a running push or library restore never holds a
      * new save back. It holds the new-save gate instead, which a wipe takes too, and checks the
      * owner first: a waiting wipe or an account switch still stops it. It holds no gate that a
-     * tag store or a restore page waits on, so a slow upload does not delay them. A push that
-     * sends the same article at the same time is harmless: both carry the same version, and
-     * [ArticleDao.recordPushResults] stamps only that version. A failure here gives the article
-     * no strike; push runs count those.
+     * tag store or a restore page waits on, so a slow upload does not delay them. When a push
+     * chunk is sending the same article, it waits for that one chunk and then reads the article
+     * again, so an older snapshot the push read never lands after this newer one ([pushingIds]).
+     * A failure here gives the article no strike; push runs count those.
      */
     suspend fun backupArticleNow(itemId: String): Result<Unit> = newSaveGate.withLock {
+        claimForNewSave(itemId)
         try {
             val user = auth.currentUser
                 ?: return@withLock Result.failure(IllegalStateException("Not authenticated"))
@@ -510,6 +541,18 @@ class FirestoreSyncManager @Inject constructor(
             Result.success(Unit)
         } catch (e: SyncAbortedException) {
             Result.failure(e)
+        } finally {
+            synchronized(uploadsLock) { savingIds -= itemId }
+        }
+    }
+
+    /** Wait until no push chunk sends [itemId], then mark it as sent by a new save. */
+    private suspend fun claimForNewSave(itemId: String) {
+        while (true) {
+            val chunkDone = synchronized(uploadsLock) {
+                pushingIds[itemId].also { if (it == null) savingIds += itemId }
+            } ?: return
+            chunkDone.await()
         }
     }
 
