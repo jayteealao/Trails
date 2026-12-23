@@ -152,6 +152,11 @@ class WebTabState(private val articleUrl: String, private var online: Boolean) {
         }
     }
 
+    /** The person followed a link in the page of [attempt]; one of an older attempt changes nothing. */
+    fun followLink(attempt: Int) {
+        if (attempt == this.attempt) followedLink = true
+    }
+
     /** Takes a failure of [attempt]. One of an older attempt, or a second one, changes nothing. */
     fun report(attempt: Int, failure: WebFailure, followedLink: Boolean = false) {
         if (attempt != this.attempt || this.failure != null) return

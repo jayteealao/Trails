@@ -307,6 +307,22 @@ class WebTabTest {
     }
 
     @Test
+    fun aSlowLink_offersTheWayBack_beforeItFails() {
+        show()
+        start()
+        callback { onPageFinished(it, ARTICLE) }
+        follow("https://other.example/b", gesture = true)
+        start("https://other.example/b")
+        rule.mainClock.advanceTimeBy(SLOW_PAGE_MS + 1_000)
+        rule.waitForIdle()
+
+        rule.onNodeWithText(SLOW_PAGE_LINE_LINK).assertIsDisplayed()
+        rule.onNode(backToThePage).performClick()
+        rule.waitForIdle()
+        assertEquals(ARTICLE, shadowOf(webView).lastLoadedUrl)
+    }
+
+    @Test
     fun aFailedRedirectOfTheArticle_leavesBackAlone() {
         show()
         follow("https://www.example.org/b", gesture = false)
