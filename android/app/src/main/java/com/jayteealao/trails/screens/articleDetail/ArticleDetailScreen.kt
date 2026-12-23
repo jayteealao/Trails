@@ -207,6 +207,8 @@ fun ArticleDetailContent(
             selectedArchiveLoadFailed = state.selectedArchiveLoadFailed,
             archiveTabLoads = state.archiveTabLoads,
             archiveRetry = state.archiveRetry,
+            // Try again starts a retry only from a status the server runs again (ArchiveRetryState.onTap).
+            archiveCanRetry = state.articleStatus in RETRYABLE_STATUSES,
             online = state.online,
             onRetry = onRetry,
             onReadText = { onTabSelected(READER_TAB_INDEX) },
@@ -777,6 +779,7 @@ fun ArticleDetails(
     selectedArchiveLoadFailed: Boolean = false,
     archiveTabLoads: Map<String, ArchiveTabLoad> = emptyMap(),
     archiveRetry: ArchiveRetryState = ArchiveRetryState.Idle,
+    archiveCanRetry: Boolean = true,
     online: Boolean = true,
     onRetry: (() -> Unit)? = null,
     onReadText: (() -> Unit)? = null,
@@ -819,6 +822,7 @@ fun ArticleDetails(
                                     archiveTabLoads.any { (key, tabLoad) ->
                                         key != archiveType.archiveKey && tabLoad == ArchiveTabLoad.READY
                                     },
+                                canRetry = archiveCanRetry,
                             ),
                             text = "",
                             onRetry = onRetry,

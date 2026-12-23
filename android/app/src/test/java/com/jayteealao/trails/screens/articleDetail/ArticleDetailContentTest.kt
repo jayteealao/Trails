@@ -114,13 +114,13 @@ class ArticleDetailContentTest {
 
     private var selected: Int? = null
 
-    private fun showPendingArchive(load: ArchiveTabLoad) {
+    private fun showPendingArchive(load: ArchiveTabLoad, status: String? = "processing") {
         rule.setContent {
             TrailsTheme(darkTheme = false) {
                 ArticleDetailContent(
                     state = ArticleDetailState(
                         selectedTabIndex = FIRST_ARCHIVE_TAB_INDEX,
-                        articleStatus = "processing",
+                        articleStatus = status,
                         tabArchiveKeys = listOf("readability"),
                         archiveTabLoads = mapOf("readability" to load),
                     ),
@@ -150,6 +150,32 @@ class ArticleDetailContentTest {
 
         rule.onNodeWithText("This view could not be archived").assertIsDisplayed()
         rule.onNodeWithContentDescription("Readability, failed").assertExists()
+    }
+
+    @Test
+    fun aFailedArchiveTab_ofARetryableArticle_offersTryAgain() {
+        showPendingArchive(ArchiveTabLoad.FAILED, status = "partial")
+
+        rule.onNodeWithText("This view could not be archived").assertIsDisplayed()
+        rule.onNode(tryAgain).assertIsDisplayed()
+    }
+
+    @Test
+    fun aFailedArchiveTab_ofACompleteArticle_offersNoTryAgain() {
+        // A complete run that left this view out: a tap could not start a retry.
+        showPendingArchive(ArchiveTabLoad.FAILED, status = "complete")
+
+        rule.onNodeWithText("This view could not be archived").assertIsDisplayed()
+        rule.onNode(tryAgain).assertDoesNotExist()
+    }
+
+    @Test
+    fun aFailedArchiveTab_ofAnArticleWithNoStatus_offersNoTryAgain() {
+        // A save of unknown status that aged out of its window.
+        showPendingArchive(ArchiveTabLoad.FAILED, status = null)
+
+        rule.onNodeWithText("This view could not be archived").assertIsDisplayed()
+        rule.onNode(tryAgain).assertDoesNotExist()
     }
 
     @Test
