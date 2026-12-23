@@ -56,7 +56,10 @@ private class WebTabClient(
         if (request.isForMainFrame) {
             pageUrl = request.url.toString()
             // Redirects come here too, also those of the page itself; only a tap has a gesture.
-            if (request.hasGesture()) followedLink = true
+            if (request.hasGesture()) {
+                followedLink = true
+                tab.followLink(attempt)
+            }
         }
         return false
     }
