@@ -295,25 +295,32 @@ class ArchiveService @Inject constructor(
             Timber.w("downloadAndStore($itemId, ${type.archiveKey}) — download returned null, skipping")
             return@withContext null
         }
-        Timber.d("downloadAndStore($itemId, ${type.archiveKey}) — got ${rawBytes.size} bytes, gzipped=${isGzipped(rawBytes)}")
         val isAlreadyGzipped = isGzipped(rawBytes)
-
-        val localDir = File(archivesDir, itemId)
-        localDir.mkdirs()
-        val localFile = File(localDir, type.localFilename)
+        Timber.d(
+            "downloadAndStore($itemId, ${type.archiveKey}) — got ${rawBytes.size} bytes, " +
+                if (isAlreadyGzipped) "stored as sent" else "compressed",
+        )
 
         val compressedBytes: ByteArray
         val originalSize: Long
 
         if (isAlreadyGzipped) {
+            // The gzip body is stored as it came; its trailer gives the page size, with no unzip.
+            val size = gzipOriginalSize(rawBytes)
+            if (size == null || size > MAX_DOWNLOAD_BYTES) {
+                Timber.w("downloadAndStore($itemId, ${type.archiveKey}) — gzip body of ${rawBytes.size} bytes, page size $size, not stored")
+                return@withContext null
+            }
             compressedBytes = rawBytes
-            val decompressed = decompress(rawBytes) ?: return@withContext null
-            originalSize = decompressed.size.toLong()
+            originalSize = size
         } else {
             originalSize = rawBytes.size.toLong()
             compressedBytes = gzipCompress(rawBytes)
         }
 
+        val localDir = File(archivesDir, itemId)
+        localDir.mkdirs()
+        val localFile = File(localDir, type.localFilename)
         localFile.writeBytes(compressedBytes)
 
         val relativePath = "archives/$itemId/${type.localFilename}"
@@ -333,6 +340,10 @@ class ArchiveService @Inject constructor(
 
     // ── c) Read local archive content ───────────────────────────────────
 
+    /**
+     * The page text of the stored archive [type] of [itemId], unzipped, or null when there is
+     * none. A file that cannot be unzipped is deleted, so the next sync downloads it again.
+     */
     suspend fun readArchiveText(itemId: String, type: ArchiveType): String? =
         withContext(ioDispatcher) {
             val localFile = getLocalArchiveFile(itemId, type) ?: return@withContext null
@@ -342,7 +353,13 @@ class ArchiveService @Inject constructor(
                 Timber.w(e, "readArchiveText($itemId, ${type.archiveKey}) — failed to read local file")
                 return@withContext null
             }
-            val decompressed = decompress(bytes)
+            val decompressed = try {
+                decompress(bytes)
+            } catch (e: java.io.IOException) {
+                Timber.w(e, "readArchiveText($itemId, ${type.archiveKey}) — stored file cannot be unzipped, deleting it")
+                localFile.delete()
+                return@withContext null
+            }
             if (decompressed == null) {
                 Timber.d("readArchiveText($itemId, ${type.archiveKey}) — decompression failed")
                 return@withContext null
@@ -788,6 +805,20 @@ class ArchiveService @Inject constructor(
         return bytes.size >= 2 &&
             bytes[0] == 0x1f.toByte() &&
             bytes[1] == 0x8b.toByte()
+    }
+
+    /**
+     * The ISIZE field of the gzip trailer (RFC 1952): the last four bytes, little-endian, the
+     * unzipped size mod 2^32, exact for anything under the [MAX_DOWNLOAD_BYTES] cap. Null when
+     * [bytes] is shorter than a gzip header plus trailer (18 bytes).
+     */
+    private fun gzipOriginalSize(bytes: ByteArray): Long? {
+        if (bytes.size < 18) return null
+        val end = bytes.size
+        return (bytes[end - 4].toLong() and 0xff) or
+            ((bytes[end - 3].toLong() and 0xff) shl 8) or
+            ((bytes[end - 2].toLong() and 0xff) shl 16) or
+            ((bytes[end - 1].toLong() and 0xff) shl 24)
     }
 
     private fun decompress(gzippedBytes: ByteArray): ByteArray? {
