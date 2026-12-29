@@ -3,12 +3,7 @@ import { initializeFirestore, type Firestore } from 'firebase-admin/firestore';
 import { onRequest } from 'firebase-functions/v2/https';
 import { verifyFirebaseToken } from '@warg/signed-links';
 import { handleArchiveLinks } from './handler.js';
-
-/**
- * The function's settings. No minInstances and no CPU boost: an idle function
- * costs nothing, and the small bundle keeps its cold start short.
- */
-export const ARCHIVE_LINKS_OPTIONS = { memory: '256MiB', maxInstances: 20, timeoutSeconds: 60 } as const;
+import { ARCHIVE_LINKS_OPTIONS } from './options.js';
 
 let db: Firestore | undefined;
 

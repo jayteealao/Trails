@@ -137,6 +137,7 @@ set -euo pipefail
 #   user-triggers:     PUBLIC_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, TYPESAFE_API_KEY, GEMINI_API_KEY
 #   backfill-archiver: PUBLIC_API_KEY, BACKFILL_STATUS_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
 #   dashboard-api:     DASHBOARD_API_KEY
+#   archive-links:     none (it checks the caller's Firebase ID token itself)
 # archive-gateway, backfill-archiver and dashboard-api also need
 # INTERNAL_API_KEY (the old shared key) while their .env sets
 # KEY_ROTATION_DUAL_ACCEPT=true. Their .env must set KEY_ROTATION_DUAL_ACCEPT
@@ -146,19 +147,21 @@ set -euo pipefail
 # and stops with exit 3 naming each missing one, so firebase-tools never
 # prompts for it. The deploy configuration GATEWAY_URL (archive-gateway/.env,
 # user-triggers/.env and backfill-archiver/.env), GCS_BUCKET and GCS_PROJECT_ID
-# (archive-gateway/.env and dashboard-api/.env), DASHBOARD_USER_ID
+# (archive-gateway/.env, dashboard-api/.env and archive-links/.env), DASHBOARD_USER_ID
 # (dashboard-api/.env), BACKFILL_USER_ID and BACKFILL_PASS_LABEL
 # (backfill-archiver/.env) must be
 # set too; required_function_params_for() below is the list.
 #
 # Link check (functions and rules): the dashboard reads follow the server-written
-# link (canonicalId), so dashboard-api deploys only after a production dry run
+# link (canonicalId), and so do the archive links of archive-links, so
+# dashboard-api and archive-links deploy only after a production dry run
 # of the link re-derive (rederive-pass-b, README: Re-deriving article links)
 # plans no link to add, change or clear, reports no write error and finds the
 # duplicate merge finished. deploy.sh reads that run's JSON report before any
 # deploy. When the report is missing, is not a production dry run or plans a
-# link change, dashboard-api is held back: its row reads skipped with the
-# reason, a summary warning says so, and the other functions still deploy.
+# link change, dashboard-api and archive-links are held back: their rows read
+# skipped with the reason, a summary warning says so, and the other functions
+# still deploy.
 # The rules deploy (--with-rules or --rules-only) reads the same report before
 # any deploy: unless it is a production dry run that finds the duplicate merge
 # finished and plans markerRemovals=0 and errors=0, the whole run stops with
@@ -239,7 +242,7 @@ WORKERS=(logger renderer hyperrenderer singlefile readability monolith gcs workf
 # or --all, after every worker (it binds logger and gateway).
 DASHBOARD_WORKER=warg-dashboard
 DASHBOARD_DIR=pages/dashboard
-CLOUD_FUNCTIONS=(archive-gateway user-triggers backfill-archiver dashboard-api)
+CLOUD_FUNCTIONS=(archive-gateway user-triggers backfill-archiver dashboard-api archive-links)
 FIREBASE_PROJECT=trails-e428e
 FUNCTION_REGION=us-central1
 POLL_INTERVAL="${DEPLOY_POLL_INTERVAL:-5}"
@@ -592,14 +595,18 @@ preflight_secrets() {
   fi
 }
 
-# --- Link check (holds dashboard-api back) ------------------------------------
-# The dashboard reads follow canonicalId; they ship only after a production
-# dry run of the link re-derive plans no link change (header: Link check).
+# --- Link check (holds dashboard-api and archive-links back) ------------------
+# The dashboard reads and the archive links follow canonicalId; they ship only
+# after a production dry run of the link re-derive plans no link change
+# (header: Link check).
 hold_dashboard_api() {
   HOLD_DASHBOARD_API=true
-  set_result "function:dashboard-api" skipped "held back: $1"
-  WARNINGS+=("dashboard-api held back: $1; apply the link re-derive, run its dry run again, then deploy the functions again")
-  echo "=== Link check: dashboard-api held back: $1 ==="
+  local fn
+  for fn in dashboard-api archive-links; do
+    set_result "function:$fn" skipped "held back: $1"
+    WARNINGS+=("$fn held back: $1; apply the link re-derive, run its dry run again, then deploy the functions again")
+    echo "=== Link check: $fn held back: $1 ==="
+  done
 }
 
 # resolve_rederive_report: sets REDERIVE_REPORT_PATH to --rederive-report or,
@@ -826,6 +833,7 @@ function_names_for() {
     user-triggers)     echo "onUserArticleSave retryArchive onSharedArticleReadable onUserArticleLinked onTagVocabularyWritten onArticleTagWritten" ;;
     backfill-archiver) echo "backfillArchiver backfillStatus articleStatusDerive" ;;
     dashboard-api)     echo "dashboardApi" ;;
+    archive-links)     echo "archiveLinks" ;;
     *)                 echo "" ;;
   esac
 }
@@ -861,6 +869,7 @@ required_function_params_for() {
     archive-gateway)   echo "GATEWAY_URL GCS_BUCKET GCS_PROJECT_ID" ;;
     user-triggers)     echo "GATEWAY_URL" ;;
     dashboard-api)     echo "DASHBOARD_USER_ID GCS_BUCKET GCS_PROJECT_ID" ;;
+    archive-links)     echo "GCS_BUCKET GCS_PROJECT_ID" ;;
     backfill-archiver) echo "BACKFILL_USER_ID BACKFILL_PASS_LABEL GATEWAY_URL" ;;
     *)                 echo "" ;;
   esac
@@ -1208,7 +1217,7 @@ fi
 
 if [ "$WITH_FUNCTIONS" = true ]; then
   for fn in "${CLOUD_FUNCTIONS[@]}"; do
-    if [ "$fn" = dashboard-api ] && [ "$HOLD_DASHBOARD_API" = true ]; then
+    if { [ "$fn" = dashboard-api ] || [ "$fn" = archive-links ]; } && [ "$HOLD_DASHBOARD_API" = true ]; then
       continue
     fi
     deploy_cloud_fn "$fn"

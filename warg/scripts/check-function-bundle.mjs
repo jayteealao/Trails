@@ -39,6 +39,7 @@ const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
 // without a value fails and names the param.
 export const REQUIRED_PARAMS = {
   'archive-gateway': ['GATEWAY_URL', 'GCS_BUCKET', 'GCS_PROJECT_ID'],
+  'archive-links': ['GCS_BUCKET', 'GCS_PROJECT_ID'],
   'dashboard-api': ['GCS_BUCKET', 'GCS_PROJECT_ID'],
   'user-triggers': ['GATEWAY_URL'],
   'backfill-archiver': ['GATEWAY_URL']

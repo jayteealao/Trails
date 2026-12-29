@@ -243,8 +243,8 @@ describe('checkParams', () => {
   test('allows an optional param with a harmless default', () => {
     assert.deepEqual(checkParams([{ name: 'BACKFILL_BATCH_SIZE', type: 'int', default: 12 }], []), []);
   });
-  test('names the four deployed functions', () => {
-    assert.deepEqual(Object.keys(REQUIRED_PARAMS).sort(), ['archive-gateway', 'backfill-archiver', 'dashboard-api', 'user-triggers']);
+  test('names the five deployed functions', () => {
+    assert.deepEqual(Object.keys(REQUIRED_PARAMS).sort(), ['archive-gateway', 'archive-links', 'backfill-archiver', 'dashboard-api', 'user-triggers']);
   });
   test('every required param is in the deploy pre-check of deploy.sh', () => {
     // deploy.sh refuses a deploy whose .env lacks a name of
