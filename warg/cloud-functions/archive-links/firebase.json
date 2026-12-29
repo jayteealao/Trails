@@ -1,0 +1,11 @@
+{
+  "functions": [
+    {
+      "source": "dist-deploy",
+      "configDir": ".",
+      "codebase": "archive-links",
+      "runtime": "nodejs22",
+      "predeploy": ["pnpm run build:deploy"]
+    }
+  ]
+}
