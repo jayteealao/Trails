@@ -2,6 +2,9 @@
 // Local stand-in for the archive signed-link endpoint, for emulator runs of the debug
 // build (built with -Ptrails.signedUrlBase=http://10.0.2.2:<port>).
 //
+//   GET /links?itemId=..&archiveKeys=k1,k2      logs the request and returns, per key, a link to
+//                                                /obj/<key>?itemId=<itemId> that expires in 15 min
+//                                                (the shape of the archiveLinks function)
 //   GET /app/signed-url?itemId=..&archiveKey=..  logs the request and returns a link to
 //                                                /obj/<archiveKey>?itemId=<itemId>
 //   GET /obj/readability                         a small archive page with a fixed marker text;
@@ -44,6 +47,22 @@ const ARCHIVE_HTML =
 
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+
+  if (req.method === 'GET' && url.pathname === '/links') {
+    const itemId = url.searchParams.get('itemId') ?? '';
+    const archiveKeys = (url.searchParams.get('archiveKeys') ?? '').split(',').filter(Boolean);
+    console.log(`links itemId=${itemId} archiveKeys=${archiveKeys.join(',')}`);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    const results = Object.fromEntries(archiveKeys.map((key) => [key, {
+      url: `http://10.0.2.2:${port}/obj/${encodeURIComponent(key)}?itemId=${encodeURIComponent(itemId)}`,
+      expires_at: expiresAt,
+      archive_key: key,
+      archive_source_key: key,
+    }]));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ item_id: itemId, canonical_item_id: null, results }));
+    return;
+  }
 
   if (req.method === 'GET' && url.pathname === '/app/signed-url') {
     const itemId = url.searchParams.get('itemId') ?? '';
