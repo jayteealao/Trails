@@ -202,7 +202,7 @@ functions, the script checks that every Secret Manager secret the functions
 bind has an enabled latest version, that `archive-gateway/.env`,
 `user-triggers/.env` and `backfill-archiver/.env` set `GATEWAY_URL` (the
 gateway worker's base URL), that `archive-gateway/.env` and
-`dashboard-api/.env` both set `GCS_BUCKET` and `GCS_PROJECT_ID` (the
+`dashboard-api/.env` and `archive-links/.env` all set `GCS_BUCKET` and `GCS_PROJECT_ID` (the
 production bucket and its Google Cloud project), that `dashboard-api/.env` sets
 `DASHBOARD_USER_ID`, and that `backfill-archiver/.env` sets `BACKFILL_USER_ID` and `BACKFILL_PASS_LABEL`. A
 miss, or a value left from an `.env.example` (a `localhost` or `127.0.0.1`
@@ -1011,6 +1011,44 @@ from the count. One count is reused for a minute. The inbox shows this value
 as `counts.completedToday` under "Completed today"; before, the dashboard
 counted a rolling 24 hours over its 25 most recent completed articles, so the
 number can differ from the old one, most around UTC midnight.
+
+`archiveLinks` (codebase `archive-links`, us-central1) hands the app a signed
+read link for each archive of one article in one call:
+`GET <archiveLinks URL>/links?itemId=<id>&archiveKeys=<key>,<key>` with
+`Authorization: Bearer <Firebase ID token>`. `archiveKeys` is a comma list of
+archive keys (`rendered`, `singlefile`, `readability`, `markdown`, `monolith`,
+`pdf`, `screenshot`, `ai_markdown`); a key named twice is answered once.
+
+- 401 `{"error": ...}`: a missing or malformed `Authorization` header, or a
+  token that does not verify.
+- 400 `{"error": ...}`: a missing `itemId` or `archiveKeys`, an `itemId` that is
+  not a valid id, an empty or unknown key, or more than 8 keys.
+- 404 `{"error":"Not found"}`: any other path or method.
+- 200 otherwise, with one result per requested key:
+
+  ```json
+  {
+    "item_id": "<id>",
+    "canonical_item_id": "<shared article id, or null>",
+    "results": {
+      "readability": { "url": "<signed link>", "expires_at": "<ISO>", "archive_key": "readability", "archive_source_key": "readability" },
+      "pdf": { "status": 404, "error": "Archive 'pdf' not available (status: absent)" }
+    }
+  }
+  ```
+
+  A key whose archive is missing or not finished is `404`, a link that could
+  not be signed is `502`, and an unexpected failure is `500`; the other keys
+  still carry their links. An article the caller does not own (or holds no
+  link marker for) answers every key `{"status": 404, "error": "Article not
+  found"}` with `canonical_item_id` null and no link. Links last 15 minutes.
+
+The function sets no `minInstances` and no CPU boost, so it costs nothing while
+idle; the first call after an idle spell waits for its cold start. It binds no
+secret and needs `GCS_BUCKET` and `GCS_PROJECT_ID` in `archive-links/.env`. The
+deploy holds it back with dashboard-api while the link check is not clean.
+The dashboard-api `GET /app/signed-url` (one archive per call) stays for older
+app builds.
 
 **Second-account check.** After deploy two (step 6 of
 [Rotating the function keys](#rotating-the-function-keys-two-steps)), with the
