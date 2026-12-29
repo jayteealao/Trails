@@ -49,9 +49,9 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
      * downloading (so two syncs never fetch one archive twice). The job stores the archive and
      * clears its mark, marks it failed when the download gives nothing or throws, and clears the
      * mark when it is cancelled. [download] fetches and stores the archive and returns null when
-     * it got nothing.
+     * it got nothing. Returns true when it launched the download, false when it was running.
      */
-    fun start(itemId: String, type: ArchiveType, download: suspend () -> Any?) {
+    fun start(itemId: String, type: ArchiveType, download: suspend () -> Any?): Boolean {
         val key = type.archiveKey
         var start = false
         downloads.update { all ->
@@ -61,7 +61,7 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
         }
         if (!start) {
             Timber.d("syncArchives($itemId) — skip $key (already downloading)")
-            return
+            return false
         }
         Timber.d("syncArchives($itemId) — starting download for $key")
         val permits = if (type.providesText) textPermits else heavyPermits
@@ -82,6 +82,7 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
             running -= job
             if (cause != null) set(itemId, key, null)
         }
+        return true
     }
 
     /**

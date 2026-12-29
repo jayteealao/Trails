@@ -21,6 +21,7 @@ import com.jayteealao.trails.di.ARCHIVE_LINKS_BASE_KEY
 import com.jayteealao.trails.di.DEFAULT_ARCHIVE_LINKS_URL
 import com.jayteealao.trails.network.ArchiveUrlService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -361,13 +363,17 @@ class ArchiveService @Inject constructor(
      * at once, then the heavy ones once the text downloads have ended; the call does
      * not wait for any download, so a large archive never holds back the text. Watch
      * the running and failed downloads with [observeDownloads].
+     *
+     * One link call serves the downloads that this sync started: it asks for the links of
+     * all of them at once, and each download takes its own link from the result, so a key
+     * that the call refused fails alone. An archive already downloading is not asked for.
      */
     suspend fun syncArchives(
         itemId: String,
         remoteArchives: Map<String, ArchiveStatus>,
     ) {
         Timber.d("syncArchives($itemId) — evaluating ${remoteArchives.size} remote archives")
-        remoteArchives.mapNotNull { (key, status) ->
+        val missing = remoteArchives.mapNotNull { (key, status) ->
             val type = ArchiveType.fromArchiveKey(key)
             if (type == null) {
                 Timber.d("syncArchives($itemId) — skip $key (not in ArchiveType enum)")
@@ -390,13 +396,35 @@ class ArchiveService @Inject constructor(
             }
 
             type
-        }.sortedByDescending { it.providesText }.forEach { type ->
+        }.sortedByDescending { it.providesText }
+        val links = CompletableDeferred<Map<String, ArchiveLink>>()
+        val started = missing.filter { type ->
             downloads.start(itemId, type) {
                 val start = System.nanoTime()
-                downloadAndStoreArchive(itemId, type).also {
+                downloadAndStoreArchive(itemId, type, links).also {
                     Timber.d("syncArchives($itemId) — ${type.archiveKey} ${if (it != null) "stored" else "failed"} after ${(System.nanoTime() - start) / 1_000_000} ms")
                 }
             }
+        }
+        if (started.isEmpty()) {
+            links.complete(emptyMap())
+            return
+        }
+        val keys = started.map { it.archiveKey }
+        appScope.launch {
+            links.complete(
+                try {
+                    fetchArchiveLinks(itemId, keys)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "syncArchives($itemId) — archive links call failed")
+                    emptyMap()
+                },
+            )
+        }.invokeOnCompletion {
+            // A cancelled or failed call still releases every download waiting for it, as failed.
+            links.complete(emptyMap())
         }
     }
 
