@@ -17,12 +17,13 @@ import com.jayteealao.trails.common.di.dispatchers.Dispatcher
 import com.jayteealao.trails.common.di.dispatchers.TrailsDispatchers
 import com.jayteealao.trails.data.local.LocalFolders
 import com.jayteealao.trails.data.local.database.ArticleDao
-import com.jayteealao.trails.di.ARCHIVE_SIGNED_URL_BASE_KEY
-import com.jayteealao.trails.di.DEFAULT_DASHBOARD_API_URL
+import com.jayteealao.trails.di.ARCHIVE_LINKS_BASE_KEY
+import com.jayteealao.trails.di.DEFAULT_ARCHIVE_LINKS_URL
 import com.jayteealao.trails.network.ArchiveUrlService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -276,13 +277,18 @@ class ArchiveService @Inject constructor(
 
     // ── b) Download archive from GCS → store locally ────────────────────
 
-    suspend fun downloadAndStoreArchive(
+    /**
+     * Download and store [type] of [itemId]. [shared] is the result of the link call that a sync
+     * made for all of its downloads; without it, the download asks for its own link.
+     */
+    internal suspend fun downloadAndStoreArchive(
         itemId: String,
         type: ArchiveType,
+        shared: Deferred<Map<String, ArchiveLink>>? = null,
     ): LocalArchive? = withContext(ioDispatcher) {
         Timber.d("downloadAndStore($itemId, ${type.archiveKey}) — fetching via signed URL")
 
-        val rawBytes = downloadArchive(itemId, type.archiveKey)
+        val rawBytes = downloadArchive(itemId, type.archiveKey, shared)
         if (rawBytes == null) {
             Timber.w("downloadAndStore($itemId, ${type.archiveKey}) — download returned null, skipping")
             return@withContext null
@@ -581,53 +587,111 @@ class ArchiveService @Inject constructor(
         return checks to (parts.getOrNull(1)?.toLongOrNull() ?: 0L)
     }
 
-    // ── Scoped archive download via per-user signed URL ─────────────────
+    // ── Scoped archive download via per-user signed links ───────────────
+
+    /** The time now, in epoch milliseconds; tests replace it to move a link's expiry. */
+    internal var clock: () -> Long = System::currentTimeMillis
+
+    private fun archiveLinksEndpoint(): String {
+        // Debug-only override (a Gradle property) points the signed-link request
+        // at a local stub for emulator runs; release builds always use remote config.
+        val base = BuildConfig.SIGNED_URL_BASE_OVERRIDE.takeIf { BuildConfig.DEBUG && it.isNotBlank() }
+            ?: remoteConfig.getString(ARCHIVE_LINKS_BASE_KEY).ifBlank { DEFAULT_ARCHIVE_LINKS_URL }
+        return "$base/links"
+    }
 
     /**
-     * Fetch an archive object via the scoped, owner-checked signed-URL path:
-     * exchange the signed-in user's Firebase ID token at `/app/signed-url` for a
-     * short-lived V4 signed GCS URL, then GET the object directly (the signed
-     * URL carries its own auth in the query string — no Authorization header).
-     *
-     * Returns null when the user is not signed in, the signing request fails, or
-     * the object fetch fails — callers degrade to a graceful unavailable state.
+     * Ask the `archiveLinks` function once for the signed links of [keys] of [itemId], with the
+     * signed-in user's Firebase ID token. The function checks the token and the ownership of the
+     * article, and answers per key: a link, or a refusal for that key alone. Returns the links by
+     * key; a refused key is absent. Makes no request and returns an empty map when no user is
+     * signed in or there is no token, and returns an empty map when the call fails, so every key
+     * of the call fails. Never logs a link, the token or the uid.
      */
-    // internal (not private) so the signed-URL fetch path can be unit-tested
-    // directly without exercising the file-I/O / bitmap decode of the public
-    // callers (see ArchiveServiceFetchTest).
-    internal suspend fun downloadArchive(itemId: String, archiveKey: String): ByteArray? {
+    internal suspend fun fetchArchiveLinks(itemId: String, keys: List<String>): Map<String, ArchiveLink> {
         val user = auth.currentUser
         if (user == null) {
-            Timber.w("downloadArchive($itemId, $archiveKey) — no signed-in user, skipping")
-            return null
+            Timber.w("fetchArchiveLinks($itemId, $keys) — no signed-in user, skipping")
+            return emptyMap()
         }
 
         val token = try {
             user.getIdToken(false).await().token
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Timber.w(e, "downloadArchive($itemId, $archiveKey) — getIdToken failed, skipping")
-            return null
+            Timber.w(e, "fetchArchiveLinks($itemId, $keys) — getIdToken failed, skipping")
+            return emptyMap()
         }
         if (token == null) {
-            Timber.w("downloadArchive($itemId, $archiveKey) — null ID token, skipping")
-            return null
+            Timber.w("fetchArchiveLinks($itemId, $keys) — null ID token, skipping")
+            return emptyMap()
         }
 
-        // Debug-only override (a Gradle property) points the signed-link request
-        // at a local stub for emulator runs; release builds always use remote config.
-        val base = BuildConfig.SIGNED_URL_BASE_OVERRIDE.takeIf { BuildConfig.DEBUG && it.isNotBlank() }
-            ?: remoteConfig.getString(ARCHIVE_SIGNED_URL_BASE_KEY).ifBlank { DEFAULT_DASHBOARD_API_URL }
-        val endpoint = "$base/app/signed-url"
-
-        val linkStart = System.nanoTime()
-        val signedUrl = try {
-            archiveUrlService.getSignedUrl(endpoint, "Bearer $token", itemId, archiveKey).url
+        val start = System.nanoTime()
+        val links = try {
+            archiveUrlService.getArchiveLinks(archiveLinksEndpoint(), "Bearer $token", itemId, keys.joinToString(","))
+                .toArchiveLinks()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Timber.w(e, "downloadArchive($itemId, $archiveKey) — signed-URL request failed")
+            Timber.w(e, "fetchArchiveLinks($itemId, $keys) — archive links request failed")
+            emptyMap()
+        }
+        Timber.d(
+            "archive links batch itemId=%s keys=%d failed=%d ms=%d",
+            itemId,
+            keys.size,
+            keys.count { it !in links },
+            (System.nanoTime() - start) / 1_000_000,
+        )
+        return links
+    }
+
+    /**
+     * The link of [key]: from [shared], the result of a link call made for several downloads
+     * (absent when that call refused the key, with no second ask), or from a call for [key]
+     * alone when there is no shared result. A link that [needsRefresh] is asked for again alone.
+     */
+    private suspend fun linkFor(
+        itemId: String,
+        key: String,
+        shared: Deferred<Map<String, ArchiveLink>>?,
+    ): ArchiveLink? {
+        val link = (if (shared == null) fetchArchiveLinks(itemId, listOf(key)) else shared.await())[key]
+            ?: return null
+        if (!link.needsRefresh(clock())) return link
+        Timber.d("downloadArchive($itemId, $key) — link expires within ${LINK_REFRESH_MARGIN_MS / 1000} s, asking again")
+        return fetchArchiveLinks(itemId, listOf(key))[key]
+    }
+
+    /**
+     * Fetch an archive object via the scoped, owner-checked signed-link path:
+     * take the short-lived V4 signed GCS link of [archiveKey] from the `archiveLinks`
+     * function ([fetchArchiveLinks]; from [shared] when a sync asked for the links of
+     * its downloads in one call), then GET the object directly (the signed link
+     * carries its own auth in the query string — no Authorization header).
+     *
+     * Returns null when the user is not signed in, the link call fails, the function
+     * refused this key (the other keys of the call are not affected), or the object
+     * fetch fails — callers degrade to a graceful unavailable state.
+     */
+    // internal (not private) so the signed-URL fetch path can be unit-tested
+    // directly without exercising the file-I/O / bitmap decode of the public
+    // callers (see ArchiveServiceFetchTest).
+    internal suspend fun downloadArchive(
+        itemId: String,
+        archiveKey: String,
+        shared: Deferred<Map<String, ArchiveLink>>? = null,
+    ): ByteArray? {
+        val linkStart = System.nanoTime()
+        val link = linkFor(itemId, archiveKey, shared)
+        if (link == null) {
+            Timber.w("downloadArchive($itemId, $archiveKey) — no signed link, skipping")
             return null
         }
         val fetchStart = System.nanoTime()
-        val bytes = withContext(ioDispatcher) { fetchObjectBytes(signedUrl) }
+        val bytes = withContext(ioDispatcher) { fetchObjectBytes(link.url) }
         // Where the time of one archive goes: the signed link, then the object itself.
         Timber.d(
             "downloadArchive($itemId, $archiveKey) — link ${(fetchStart - linkStart) / 1_000_000} ms, " +
