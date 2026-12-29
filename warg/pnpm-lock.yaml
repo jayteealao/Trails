@@ -184,6 +184,9 @@ importers:
       '@warg/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@warg/signed-links':
+        specifier: workspace:*
+        version: link:../../packages/signed-links
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
