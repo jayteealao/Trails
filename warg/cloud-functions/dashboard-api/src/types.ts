@@ -17,18 +17,10 @@ export type ArchiveClassification =
 export const CORE_ARCHIVES = ['rendered', 'readability', 'markdown', 'singlefile'] as const;
 
 /**
- * All archive keys that can exist on a canonical article.
+ * All archive keys that can exist on a canonical article (declared once in
+ * @warg/signed-links, shared with the archive-links function).
  */
-export const ALL_ARCHIVE_KEYS = [
-  'rendered',
-  'singlefile',
-  'readability',
-  'markdown',
-  'monolith',
-  'pdf',
-  'screenshot',
-  'ai_markdown',
-] as const;
+export { ALL_ARCHIVE_KEYS } from '@warg/signed-links';
 
 /**
  * Per-archive status for a single archive key.
