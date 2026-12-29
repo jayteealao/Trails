@@ -7,6 +7,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GetTokenResult
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
+import com.jayteealao.trails.data.local.LocalFolders
 import com.jayteealao.trails.data.local.database.ArticleDao
 import com.jayteealao.trails.network.ArchiveUrlService
 import io.mockk.every
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -27,13 +29,14 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,7 +51,7 @@ import java.util.zip.GZIPOutputStream
  *
  * The network answers by path: the per-archive link route, the batch link route (a link for
  * each requested key, or the refusal in [refused]), and every other request as a gzip
- * Markdown page, the way the archive store serves it.
+ * Markdown page, the way the archive store serves it. The service's clock is [NOW_MS].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ArchiveLinkReplayTest {
@@ -159,8 +162,14 @@ class ArchiveLinkReplayTest {
             application = application,
             ioDispatcher = StandardTestDispatcher(testScheduler),
             appScope = appScope,
-        )
+        ).also { it.clock = { NOW_MS } }
     }
+
+    private val objectGets: Int
+        get() = recorded.count { !it.isLinkCall() }
+
+    private fun storedFiles(): List<String> =
+        File(tmp.root, "${LocalFolders.ARCHIVES_DIR}/item1").list()?.sorted().orEmpty()
 
     @Test
     fun `link calls for an article with four missing archives`() = runTest {
@@ -171,7 +180,38 @@ class ArchiveLinkReplayTest {
 
         val calls = linkCalls
         println("link calls per article: archives=4 calls=$calls")
-        assertTrue("calls=$calls", calls in 1..4)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `every signable key downloads and is stored`() = runTest {
+        val service = service()
+
+        service.syncArchives("item1", ready("readability", "markdown", "singlefile", "monolith"))
+        advanceUntilIdle()
+
+        assertEquals(1, linkCalls)
+        assertEquals(4, objectGets)
+        assertEquals(
+            listOf("markdown.gz", "monolith.gz", "readability.gz", "singlefile.gz"),
+            storedFiles(),
+        )
+        assertEquals(4, dao.getArchivesForArticle("item1").size)
+        assertEquals(emptyMap<String, ArchiveDownload>(), service.observeDownloads("item1").first())
+    }
+
+    @Test
+    fun `one refused key fails alone`() = runTest {
+        refused["monolith"] = """{"status":404,"error":"Archive 'monolith' not available"}"""
+        val service = service()
+
+        service.syncArchives("item1", ready("readability", "markdown", "singlefile", "monolith"))
+        advanceUntilIdle()
+
+        assertEquals(1, linkCalls)
+        assertEquals(3, objectGets)
+        assertEquals(listOf("markdown.gz", "readability.gz", "singlefile.gz"), storedFiles())
+        assertEquals(mapOf("monolith" to ArchiveDownload.FAILED), service.observeDownloads("item1").first())
     }
 
     /** Runs each task on the thread that submits it. */
