@@ -309,6 +309,28 @@ test('a missing archive, a failed sign and a bucket mismatch fail alone; the oth
   assert.equal(served['keys_failed'], 4);
 });
 
+test('a signer that never answers gets 504 for its key alone, and the other keys still get links', async () => {
+  const { db } = ownedDb({
+    readability: success('a/read.json'),
+    pdf: success('a/page.pdf'),
+    singlefile: success('a/single.html'),
+  });
+  const sign: ArchiveSigner = (objectPath, expiresAt) =>
+    objectPath === 'a/page.pdf'
+      ? new Promise<string>(() => {})
+      : Promise.resolve(`https://signed.example/${objectPath}?X-Goog-Signature=secret-${expiresAt.getTime()}`);
+  const { status, body } = await call({
+    db,
+    query: { itemId: ITEM, archiveKeys: 'readability,pdf,singlefile' },
+    opts: { sign, signTimeoutMs: 20 },
+  });
+
+  assert.equal(status, 200);
+  assert.deepEqual(body.results['pdf'], { status: 504, error: 'Signing timed out' });
+  assert.equal(typeof body.results['readability']?.['url'], 'string');
+  assert.equal(typeof body.results['singlefile']?.['url'], 'string');
+});
+
 // ── Malformed requests are refused as a whole ─────────────────────────────
 
 for (const [name, query, error] of [
