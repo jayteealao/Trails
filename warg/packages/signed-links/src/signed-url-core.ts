@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { Storage } from '@google-cloud/storage';
 import { SignedLinkCache, sharedSignedLinkCache } from './signed-link-cache.js';
 import { ALL_ARCHIVE_KEYS } from './archive-keys.js';
-import { readSharedArticle, resolveCanonicalItemId } from '@warg/article-writer';
+import { readSharedArticle, resolveCanonicalItemId, type SharedArticle } from '@warg/article-writer';
 import { SAFE_ID_RE } from '@warg/shared/archive-ids';
 import { gcsBucket, gcsProjectId } from './config.js';
 
@@ -39,7 +39,7 @@ export interface SignedUrlResponseBody {
 }
 
 export type ResolveAndSignResult =
-  | { ok: true; body: SignedUrlResponseBody; objectPath: string }
+  | { ok: true; body: SignedUrlResponseBody; objectPath: string; cacheHit: boolean }
   | { ok: false; status: number; error: string };
 
 /**
@@ -125,45 +125,28 @@ function toObjectPath(gcsPath: string): string {
   return withoutScheme.slice(slashIdx + 1);
 }
 
+export type OwnedArticleResult =
+  | { ok: true; shared: SharedArticle; linkId: string }
+  | { ok: false; status: number; error: string };
+
 /**
- * Shared signing core for both signed-URL routes.
- *
- * Proves ownership by reading `users/{ownerUid}/articles/{itemId}` (which also
- * yields the canonical id), resolves the requested archive (with key aliases),
- * and returns a short-lived V4 signed read URL for the GCS object. The two
- * route wrappers differ only in how `ownerUid` is obtained (a hardcoded
- * dashboard user vs. the verified Firebase token uid); the signing, resolution,
- * and validation contract live here exactly once.
+ * Proves the caller owns the article: reads `users/{ownerUid}/articles/{itemId}`
+ * (which also yields the canonical id) and the linked shared article.
  *
  * Unless `skipMarkerCheck` is set, the caller must also hold the server-written
  * marker `users/{ownerUid}/articleMarkers/{id}` for the linked shared article (or
  * for the winner it was merged into). Without one the answer is the same 404 as
  * for an article the caller does not own, before any archive lookup or signing.
  *
- * A signed link is reused from `cache` while more than 5 minutes of it are left.
- * When `cache` is not passed, the shared cache applies to the production signer
- * only; an injected signer is uncached.
- *
- * `itemId` and `archiveKey` must already be format-validated by the caller.
+ * `itemId` must already be format-validated by the caller.
  */
-export async function resolveAndSignArchive(params: {
+export async function resolveOwnedArticle(params: {
   db: Firestore;
   ownerUid: string;
   itemId: string;
-  archiveKey: string;
-  sign?: ArchiveSigner;
   skipMarkerCheck?: boolean;
-  cache?: SignedLinkCache | null;
-  now?: () => number;
-}): Promise<ResolveAndSignResult> {
-  const {
-    db,
-    ownerUid,
-    itemId,
-    archiveKey,
-    sign = defaultSigner,
-    skipMarkerCheck = false,
-  } = params;
+}): Promise<OwnedArticleResult> {
+  const { db, ownerUid, itemId, skipMarkerCheck = false } = params;
 
   const userSnap = await db
     .collection('users')
@@ -195,6 +178,29 @@ export async function resolveAndSignArchive(params: {
   if (!shared) {
     return { ok: false, status: 404, error: 'Canonical article not found' };
   }
+
+  return { ok: true, shared, linkId };
+}
+
+/**
+ * Resolves one archive of an article whose ownership was already proven (with
+ * key aliases) and returns a short-lived V4 signed read URL for its GCS object.
+ *
+ * A signed link is reused from `cache` while more than 5 minutes of it are left.
+ * When `cache` is not passed, the shared cache applies to the production signer
+ * only; an injected signer is uncached.
+ *
+ * `archiveKey` must already be validated by the caller.
+ */
+export async function signResolvedArchive(params: {
+  shared: SharedArticle;
+  itemId: string;
+  archiveKey: string;
+  sign?: ArchiveSigner;
+  cache?: SignedLinkCache | null;
+  now?: () => number;
+}): Promise<ResolveAndSignResult> {
+  const { shared, itemId, archiveKey, sign = defaultSigner } = params;
 
   const archives = shared.data['archives'] as Record<string, ArchiveRecord> | undefined;
   const resolved = resolveArchiveWithAlias(archives, archiveKey);
@@ -241,6 +247,7 @@ export async function resolveAndSignArchive(params: {
   return {
     ok: true,
     objectPath,
+    cacheHit: hit !== undefined,
     body: {
       url: signedUrl,
       expires_at: expiresAt.toISOString(),
@@ -250,4 +257,112 @@ export async function resolveAndSignArchive(params: {
       archive_source_key: resolved?.sourceKey ?? archiveKey,
     },
   };
+}
+
+/**
+ * Shared signing core for both signed-URL routes: the ownership checks of
+ * `resolveOwnedArticle`, then `signResolvedArchive` for the one archive. The
+ * two route wrappers differ only in how `ownerUid` is obtained (a hardcoded
+ * dashboard user vs. the verified Firebase token uid); the signing, resolution,
+ * and validation contract live here exactly once.
+ *
+ * `itemId` and `archiveKey` must already be format-validated by the caller.
+ */
+export async function resolveAndSignArchive(params: {
+  db: Firestore;
+  ownerUid: string;
+  itemId: string;
+  archiveKey: string;
+  sign?: ArchiveSigner;
+  skipMarkerCheck?: boolean;
+  cache?: SignedLinkCache | null;
+  now?: () => number;
+}): Promise<ResolveAndSignResult> {
+  const owned = await resolveOwnedArticle(params);
+  if (!owned.ok) return owned;
+  return signResolvedArchive({ ...params, shared: owned.shared });
+}
+
+/** The most archive keys one batch may ask for: every key an article can have. */
+export const MAX_BATCH_KEYS = ALL_ARCHIVE_KEYS.length;
+
+/**
+ * Validate the `itemId` / `archiveKeys` query params of the per-article batch
+ * route. `archiveKeys` is a comma-separated list: more than `MAX_BATCH_KEYS`
+ * raw entries, or an empty or unknown entry, is refused; duplicates are dropped
+ * in first-seen order.
+ */
+export function validateBatchQuery(
+  itemId: unknown,
+  archiveKeys: unknown
+):
+  | { ok: true; itemId: string; archiveKeys: string[] }
+  | { ok: false; status: number; error: string } {
+  if (typeof itemId !== 'string' || !itemId || typeof archiveKeys !== 'string' || !archiveKeys) {
+    return { ok: false, status: 400, error: 'Missing required query params: itemId, archiveKeys' };
+  }
+  if (!SAFE_ID_RE.test(itemId)) {
+    return { ok: false, status: 400, error: 'Invalid itemId format' };
+  }
+  const raw = archiveKeys.split(',');
+  if (raw.length > MAX_BATCH_KEYS) {
+    return { ok: false, status: 400, error: `Too many archiveKeys (at most ${MAX_BATCH_KEYS})` };
+  }
+  if (raw.some((key) => !ALL_ARCHIVE_KEYS.includes(key as (typeof ALL_ARCHIVE_KEYS)[number]))) {
+    return { ok: false, status: 400, error: 'Invalid archiveKeys' };
+  }
+  return { ok: true, itemId, archiveKeys: [...new Set(raw)] };
+}
+
+export interface BatchSignResult {
+  itemId: string;
+  /** The shared article id, or null when the ownership checks refused the article. */
+  canonicalItemId: string | null;
+  /** One result per requested key, in request order. */
+  results: Record<string, ResolveAndSignResult>;
+}
+
+/**
+ * Signs several archives of one article: the ownership checks run once, then
+ * each key is signed in parallel. A refused article gives every key the same
+ * not-found result, with no link and no signing call. A key that throws (for
+ * example a bucket mismatch) gives that key a 500 and leaves the others alone.
+ *
+ * `itemId` and `archiveKeys` must already be validated by `validateBatchQuery`.
+ */
+export async function resolveAndSignArchives(params: {
+  db: Firestore;
+  ownerUid: string;
+  itemId: string;
+  archiveKeys: readonly string[];
+  sign?: ArchiveSigner;
+  cache?: SignedLinkCache | null;
+  now?: () => number;
+}): Promise<BatchSignResult> {
+  const { itemId, archiveKeys } = params;
+  const owned = await resolveOwnedArticle(params);
+  if (!owned.ok) {
+    const refused = { ok: false, status: owned.status, error: owned.error } as const;
+    return {
+      itemId,
+      canonicalItemId: null,
+      results: Object.fromEntries(archiveKeys.map((key) => [key, refused])),
+    };
+  }
+
+  const entries = await Promise.all(
+    archiveKeys.map(async (archiveKey): Promise<[string, ResolveAndSignResult]> => {
+      try {
+        return [archiveKey, await signResolvedArchive({ ...params, shared: owned.shared, archiveKey })];
+      } catch (err) {
+        console.error('archive link failed', {
+          itemId,
+          archiveKey,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return [archiveKey, { ok: false, status: 500, error: 'Internal error' }];
+      }
+    })
+  );
+  return { itemId, canonicalItemId: owned.shared.id, results: Object.fromEntries(entries) };
 }
