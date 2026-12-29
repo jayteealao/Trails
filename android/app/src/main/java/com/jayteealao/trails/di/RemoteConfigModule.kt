@@ -7,19 +7,10 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
-/** Remote Config key for the archive signed-URL endpoint base URL. */
-const val ARCHIVE_SIGNED_URL_BASE_KEY = "archive_signed_url_base"
-
 /**
- * Default base URL for the `dashboardApi` Cloud Function. Baked in so the very
- * first launch — before Remote Config finishes fetching/activating — still
- * resolves a working endpoint. A Remote Config override applies on the next
- * read without an app rebuild.
+ * Remote Config key for the archive links endpoint base URL. It replaced the old
+ * `archive_signed_url_base` key, which this app no longer reads.
  */
-const val DEFAULT_DASHBOARD_API_URL =
-    "https://us-central1-trails-e428e.cloudfunctions.net/dashboardApi"
-
-/** Remote Config key for the archive links endpoint base URL. */
 const val ARCHIVE_LINKS_BASE_KEY = "archive_links_base"
 
 /**
@@ -52,7 +43,6 @@ object RemoteConfigModule {
         return FirebaseRemoteConfig.getInstance().apply {
             setDefaultsAsync(
                 mapOf(
-                    ARCHIVE_SIGNED_URL_BASE_KEY to DEFAULT_DASHBOARD_API_URL,
                     ARCHIVE_LINKS_BASE_KEY to DEFAULT_ARCHIVE_LINKS_URL,
                     GEMINI_MODEL_NAME_KEY to DEFAULT_GEMINI_MODEL_NAME,
                 )
