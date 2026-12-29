@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,8 +23,13 @@ import org.junit.Test
  */
 class TappedTabReplayTest {
 
-    /** What a tap on the Web tab does to the queue. */
-    private val tap: (ArchiveDownloadScheduler, String) -> Unit = { _, _ -> }
+    /** What a tap on the Web tab does to the queue: it moves the web copy to the front. */
+    private val tap: (ArchiveDownloadScheduler, String) -> Unit = { scheduler, itemId ->
+        scheduler.prioritize(itemId, ArchiveType.SINGLEFILE)
+    }
+
+    /** The numbers of the tapped tab, in virtual ms. */
+    private data class Ready(val readyMs: Long, val webStartMs: Long, val lastTextEndMs: Long)
 
     /** Start and end times of each download, by `itemId/archiveKey`. */
     private class Log {
@@ -46,8 +52,12 @@ class TappedTabReplayTest {
         tap(scheduler, "b1")
         runAll()
 
-        val readyMs = report("single", "b1", log)
-        assertTrue(readyMs > 0)
+        val ready = report("single", "b1", log)
+        assertTrue(ready.readyMs > 0)
+        // The tapped download took a slot at once, before the text downloads ended.
+        assertEquals(TAP_AT_MS, ready.webStartMs)
+        assertTrue(ready.webStartMs < ready.lastTextEndMs)
+        assertEquals(8_400L, ready.readyMs)
     }
 
     @Test
@@ -69,8 +79,11 @@ class TappedTabReplayTest {
         tap(scheduler, "b1")
         runAll()
 
-        val readyMs = report("switch", "b1", log)
-        assertTrue(readyMs > 0)
+        val ready = report("switch", "b1", log)
+        assertTrue(ready.readyMs > 0)
+        // The tapped download did not wait for the web copies of the other article.
+        assertEquals(SWITCH_TAP_AT_MS, ready.webStartMs)
+        assertEquals(6_100L, ready.readyMs)
     }
 
     /**
@@ -110,14 +123,14 @@ class TappedTabReplayTest {
         }
     }
 
-    /** Prints the numbers of the tapped tab and returns the time until it is ready. */
-    private fun report(case: String, itemId: String, log: Log): Long {
+    /** Prints the numbers of the tapped tab and returns them. */
+    private fun report(case: String, itemId: String, log: Log): Ready {
         val web = "$itemId/${ArchiveType.SINGLEFILE.archiveKey}"
         val readyMs = log.ends.getValue(web)
         val webStartMs = log.starts.getValue(web)
         val lastTextEndMs = TEXT_ORDER.maxOf { log.ends.getValue("$itemId/${it.archiveKey}") }
         println("tapped tab ready: case=$case readyMs=$readyMs webStartMs=$webStartMs lastTextEndMs=$lastTextEndMs")
-        return readyMs
+        return Ready(readyMs, webStartMs, lastTextEndMs)
     }
 
     private companion object {
