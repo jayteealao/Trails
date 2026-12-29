@@ -19,6 +19,18 @@ const val ARCHIVE_SIGNED_URL_BASE_KEY = "archive_signed_url_base"
 const val DEFAULT_DASHBOARD_API_URL =
     "https://us-central1-trails-e428e.cloudfunctions.net/dashboardApi"
 
+/** Remote Config key for the archive links endpoint base URL. */
+const val ARCHIVE_LINKS_BASE_KEY = "archive_links_base"
+
+/**
+ * Default base URL for the `archiveLinks` Cloud Function, which signs the links of
+ * an article's archives in one call. Baked in so the very first launch — before
+ * Remote Config finishes fetching/activating — still resolves a working endpoint.
+ * A Remote Config override applies on the next read without an app rebuild.
+ */
+const val DEFAULT_ARCHIVE_LINKS_URL =
+    "https://us-central1-trails-e428e.cloudfunctions.net/archiveLinks"
+
 /** Remote Config key for the Gemini model that writes on-device article summaries. */
 const val GEMINI_MODEL_NAME_KEY = "model_name"
 
@@ -41,6 +53,7 @@ object RemoteConfigModule {
             setDefaultsAsync(
                 mapOf(
                     ARCHIVE_SIGNED_URL_BASE_KEY to DEFAULT_DASHBOARD_API_URL,
+                    ARCHIVE_LINKS_BASE_KEY to DEFAULT_ARCHIVE_LINKS_URL,
                     GEMINI_MODEL_NAME_KEY to DEFAULT_GEMINI_MODEL_NAME,
                 )
             )
