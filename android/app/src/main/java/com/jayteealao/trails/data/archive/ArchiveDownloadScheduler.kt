@@ -6,6 +6,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -19,6 +20,12 @@ import java.util.concurrent.ConcurrentHashMap
 /** The number of archive kinds that carry text. */
 private val TEXT_KINDS = ArchiveType.entries.count { it.providesText }
 
+/**
+ * How many heavy archives download at once; the cap bounds peak memory from parallel
+ * decompress. A heavy archive that the person tapped may run as one more.
+ */
+private const val HEAVY_LIMIT = 3
+
 /** State of an archive download on this device; a stored archive has none. */
 enum class ArchiveDownload { DOWNLOADING, FAILED }
 
@@ -26,7 +33,9 @@ enum class ArchiveDownload { DOWNLOADING, FAILED }
  * Runs the archive downloads of the app and keeps their state. Each archive downloads on its
  * own in [scope], so a text archive never waits for a heavy one: text archives and heavy
  * archives have their own permits, and a heavy archive of an article starts only once the text
- * downloads of that article have ended, so the text has the connection to itself.
+ * downloads of that article have ended, so the text has the connection to itself. A heavy
+ * archive that the person tapped ([prioritize]) skips that wait, and may take one slot past
+ * [HEAVY_LIMIT], so it never queues behind the web copies of another article.
  */
 class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
     /**
@@ -35,8 +44,18 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
      */
     private val textPermits = Semaphore(TEXT_KINDS)
 
-    /** Permits of the heavy archives; the cap bounds peak memory from parallel decompress. */
-    private val heavyPermits = Semaphore(3)
+    /** How many heavy downloads run now; never more than [HEAVY_LIMIT] + 1. */
+    private val heavyRunning = MutableStateFlow(0)
+
+    /** Heavy archives that the person asked for, as `itemId to archiveKey`. */
+    private val prioritized = MutableStateFlow<Set<Pair<String, String>>>(emptySet())
+
+    /**
+     * Heavy archives whose job is launched and has not taken a slot yet, as `itemId to
+     * archiveKey`, each with the token of its job, so the end of one job never clears the entry
+     * of a later download of the same archive.
+     */
+    private val waiting = ConcurrentHashMap<Pair<String, String>, Any>()
 
     /** Per article, the archives whose download is running or failed, by archive key. */
     private val downloads = MutableStateFlow<Map<String, Map<String, ArchiveDownload>>>(emptyMap())
@@ -64,11 +83,21 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
             return false
         }
         Timber.d("syncArchives($itemId) — starting download for $key")
-        val permits = if (type.providesText) textPermits else heavyPermits
+        val id = itemId to key
+        val token = Any()
+        if (!type.providesText) waiting[id] = token
         val job = scope.launch {
             val stored = try {
-                if (!type.providesText) awaitTextDownloads(itemId)
-                permits.withPermit { download() }
+                if (type.providesText) {
+                    textPermits.withPermit { download() }
+                } else {
+                    admitHeavy(itemId, id, token)
+                    try {
+                        download()
+                    } finally {
+                        heavyRunning.update { it - 1 }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -80,6 +109,8 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
         running += job
         job.invokeOnCompletion { cause ->
             running -= job
+            waiting.remove(id, token)
+            prioritized.update { it - id }
             if (cause != null) set(itemId, key, null)
         }
         return true
@@ -95,13 +126,54 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
         jobs.joinAll()
     }
 
-    /** Suspends until no text archive of [itemId] is downloading. */
-    private suspend fun awaitTextDownloads(itemId: String) {
-        downloads.first { all ->
-            all[itemId].orEmpty().none { (key, state) ->
-                state == ArchiveDownload.DOWNLOADING && ArchiveType.fromArchiveKey(key)?.providesText == true
+    /**
+     * Moves the heavy archive [type] of [itemId] to the front, when the person taps its tab: its
+     * download skips the wait for the text of the article, and takes a slot even when
+     * [HEAVY_LIMIT] heavy downloads run. It never starts or re-queues a download. Returns true
+     * when the download was launched and waits for a slot; false for a text kind, a download that
+     * runs already, or an archive that is not downloading.
+     */
+    fun prioritize(itemId: String, type: ArchiveType): Boolean {
+        if (type.providesText) return false
+        val id = itemId to type.archiveKey
+        if (!waiting.containsKey(id)) return false
+        prioritized.update { it + id }
+        Timber.d("syncArchives($itemId) — ${type.archiveKey} moves to the front (tapped)")
+        return true
+    }
+
+    /**
+     * Suspends until the heavy download [id] of [itemId] may run, then takes its slot: when it is
+     * prioritized and fewer than [HEAVY_LIMIT] + 1 heavy downloads run, or when no text archive of
+     * [itemId] is downloading and fewer than [HEAVY_LIMIT] run. The caller gives the slot back.
+     */
+    private suspend fun admitHeavy(itemId: String, id: Pair<String, String>, token: Any) {
+        while (true) {
+            combine(downloads, prioritized, heavyRunning) { all, boosted, n ->
+                canRun(itemId, id, all, boosted, n)
+            }.first { it }
+            val n = heavyRunning.value
+            if (canRun(itemId, id, downloads.value, prioritized.value, n) &&
+                heavyRunning.compareAndSet(n, n + 1)
+            ) {
+                waiting.remove(id, token)
+                return
             }
         }
+    }
+
+    private fun canRun(
+        itemId: String,
+        id: Pair<String, String>,
+        all: Map<String, Map<String, ArchiveDownload>>,
+        boosted: Set<Pair<String, String>>,
+        n: Int,
+    ): Boolean {
+        if (id in boosted) return n < HEAVY_LIMIT + 1
+        val textRunning = all[itemId].orEmpty().any { (key, state) ->
+            state == ArchiveDownload.DOWNLOADING && ArchiveType.fromArchiveKey(key)?.providesText == true
+        }
+        return !textRunning && n < HEAVY_LIMIT
     }
 
     private fun set(itemId: String, key: String, state: ArchiveDownload?) {
