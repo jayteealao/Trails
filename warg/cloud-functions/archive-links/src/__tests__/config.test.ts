@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { RESET_VALUE } from 'firebase-functions/v2/options';
 import { archiveLinks } from '../index.js';
 import { ARCHIVE_LINKS_OPTIONS } from '../options.js';
 
@@ -8,7 +9,9 @@ import { ARCHIVE_LINKS_OPTIONS } from '../options.js';
 test('archiveLinks is a 2nd gen function with no minInstances and no CPU setting', () => {
   const endpoint = archiveLinks.__endpoint;
   assert.equal(endpoint.platform, 'gcfv2');
-  assert.equal(endpoint.minInstances, undefined);
+  // An unset minInstances is the reset marker: the deploy sets the platform
+  // default (0 warm instances), never a number of its own.
+  assert.equal(endpoint.minInstances, RESET_VALUE);
   assert.equal(endpoint.cpu, undefined);
 });
 
