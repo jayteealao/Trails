@@ -27,13 +27,17 @@ function ready(): { db: Firestore; cold: boolean; initMs: number } {
  *   GET /links?itemId=X&archiveKeys=k1,k2 → a link or an error per archive (Firebase ID token auth)
  */
 export const archiveLinks = onRequest(ARCHIVE_LINKS_OPTIONS, async (req, res) => {
-  const { db: firestore, cold, initMs } = ready();
-  verifyFirebaseToken(req, res, (uid) =>
-    handleArchiveLinks(req, res, uid, firestore, { cold, initMs })
-  ).catch((err) => {
+  // The Admin SDK starts inside the guard, so a failed start is a 500 answer
+  // rather than an unhandled rejection that leaves the request hanging.
+  try {
+    const { db: firestore, cold, initMs } = ready();
+    await verifyFirebaseToken(req, res, (uid) =>
+      handleArchiveLinks(req, res, uid, firestore, { cold, initMs })
+    );
+  } catch (err) {
     console.error('[archive-links] Unhandled /links error:', err);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Internal server error' });
     }
-  });
+  }
 });
