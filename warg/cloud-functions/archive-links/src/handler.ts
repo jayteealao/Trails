@@ -1,0 +1,113 @@
+import type { Firestore } from 'firebase-admin/firestore';
+import type { Request, Response } from 'express';
+import {
+  resolveAndSignArchives,
+  validateBatchQuery,
+  type ArchiveSigner,
+  type ResolveAndSignResult,
+  type SignedLinkCache,
+} from '@warg/signed-links';
+
+/** One archive of the answer: its link, or the error for that archive only. */
+export type ArchiveLinkEntry =
+  | { url: string; expires_at: string; archive_key: string; archive_source_key: string }
+  | { status: number; error: string };
+
+export interface ArchiveLinksResponseBody {
+  item_id: string;
+  canonical_item_id: string | null;
+  results: Record<string, ArchiveLinkEntry>;
+}
+
+export interface ArchiveLinksOptions {
+  sign?: ArchiveSigner;
+  cache?: SignedLinkCache | null;
+  now?: () => number;
+  /** True on the first request of this instance. */
+  cold?: boolean;
+  /** Time the first request spent initialising the Admin SDK, 0 otherwise. */
+  initMs?: number;
+}
+
+function toEntry(result: ResolveAndSignResult): ArchiveLinkEntry {
+  if (!result.ok) return { status: result.status, error: result.error };
+  const { url, expires_at, archive_key, archive_source_key } = result.body;
+  return { url, expires_at, archive_key, archive_source_key };
+}
+
+/**
+ * GET /links?itemId=X&archiveKeys=k1,k2 (Firebase-token auth): a signed read
+ * link, or an error, for each requested archive of one article.
+ *
+ * Ownership is the verified token `uid` passed in by the auth middleware, and
+ * is checked once for the article. A malformed request is a 400 for the whole
+ * batch; every other failure is per archive, so one missing archive never
+ * hides the others. The signed URL and the uid are NEVER logged: only the
+ * itemId, archive keys, object paths and counts.
+ */
+export async function handleArchiveLinks(
+  req: Request,
+  res: Response,
+  uid: string,
+  db: Firestore,
+  opts: ArchiveLinksOptions = {}
+): Promise<void> {
+  const startedAt = performance.now();
+  const path = req.path.replace(/^\/+|\/+$/g, '');
+  if (req.method !== 'GET' || path !== 'links') {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+
+  const query = validateBatchQuery(req.query['itemId'], req.query['archiveKeys']);
+  if (!query.ok) {
+    res.status(query.status).json({ error: query.error });
+    return;
+  }
+
+  const batch = await resolveAndSignArchives({
+    db,
+    ownerUid: uid,
+    itemId: query.itemId,
+    archiveKeys: query.archiveKeys,
+    sign: opts.sign,
+    cache: opts.cache,
+    now: opts.now,
+  });
+
+  const results: Record<string, ArchiveLinkEntry> = {};
+  let signed = 0;
+  let cacheHits = 0;
+  for (const [archiveKey, result] of Object.entries(batch.results)) {
+    results[archiveKey] = toEntry(result);
+    if (!result.ok) continue;
+    signed += 1;
+    if (result.cacheHit) cacheHits += 1;
+    console.log(
+      `[archive-links] signed itemId=${query.itemId} archiveKey=${archiveKey} object=${result.objectPath}`
+    );
+  }
+
+  const requested = query.archiveKeys.length;
+  console.log(
+    JSON.stringify({
+      severity: 'INFO',
+      message: 'archive links served',
+      item_id: query.itemId,
+      keys_requested: requested,
+      keys_signed: signed,
+      keys_failed: requested - signed,
+      cache_hits: cacheHits,
+      cold: opts.cold ?? false,
+      init_ms: opts.initMs ?? 0,
+      duration_ms: Math.round(performance.now() - startedAt),
+    })
+  );
+
+  const body: ArchiveLinksResponseBody = {
+    item_id: batch.itemId,
+    canonical_item_id: batch.canonicalItemId,
+    results,
+  };
+  res.json(body);
+}
