@@ -332,11 +332,16 @@ class ArticleDetailViewModel @Inject constructor(
         _selectedArchiveContent.value = null
         _selectedArchiveLoadFailed.value = false
 
-        // An archive tab loads its file; a tab whose archive is still on its way loads it when
-        // the download lands (see the local archive collector).
+        // An archive tab loads its file; a tab whose archive is still on its way moves its
+        // download to the front and loads it when the download lands (see the local archive
+        // collector).
         val archiveType = getAvailableArchiveTypes().getOrNull(index - FIRST_ARCHIVE_TAB_INDEX) ?: return
-        if (_localArchives.value.any { it.archiveKey == archiveType.archiveKey }) {
+        val ready = _localArchives.value.any { it.archiveKey == archiveType.archiveKey }
+        Timber.d("archive tab tapped key=%s ready=%b", archiveType.archiveKey, ready)
+        if (ready) {
             loadArchiveContent(archiveType)
+        } else {
+            currentArticleId?.let { archiveService.prioritizeDownload(it, archiveType) }
         }
     }
 
