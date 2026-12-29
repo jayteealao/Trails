@@ -5,6 +5,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
+import com.jayteealao.trails.data.local.LocalFolders
 import com.jayteealao.trails.data.local.database.ArticleDao
 import com.jayteealao.trails.network.ArchiveUrlService
 import io.mockk.every
@@ -17,12 +18,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.zip.GZIPOutputStream
 import kotlin.random.Random
 
@@ -74,6 +77,9 @@ class ArchiveStoreBenchmarkTest {
             }
             assertEquals(page, text)
         }
+
+        // The numbers are of the stored-as-sent path: the file is the gzip body the server sent.
+        assertArrayEquals(gz, File(tmp.root, "${LocalFolders.ARCHIVES_DIR}/item1/singlefile.gz").readBytes())
 
         val medianCpu = percentile(cpuMs, 0.5)
         println(
