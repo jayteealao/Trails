@@ -218,7 +218,8 @@ then `ai_markdown`, then `markdown`. The order is proved by
    `warg/cloud-functions/archive-gateway/src/types.ts`, `GATEWAY_ARCHIVE_KEYS`
    in `warg/packages/article-writer/src/fields.ts` (with its eight
    `archives.<key>` rows in "Articles document fields" above),
-   `ALL_ARCHIVE_KEYS` in `warg/cloud-functions/dashboard-api/src/types.ts`, and
+   `ALL_ARCHIVE_KEYS` in `warg/packages/signed-links/src/archive-keys.ts` (the
+   dashboard API re-exports it), and
    `ArchiveType.kt` in `android/app/src/main/java/com/jayteealao/trails/data/archive/`
    (an enum entry, or a key constant while the app has no tab for it), unless
    the row's App column is `no:`.
