@@ -35,7 +35,7 @@
  *  5. The archive kinds — every row of "## Archive kinds" in
  *     `shared-types/WargMetadata.md`: its archive key is a whole string
  *     literal in the archive gateway kind map, the article writer archive keys,
- *     the dashboard signed-URL keys and, when its App column is `yes`, the app
+ *     the signed-link archive keys and, when its App column is `yes`, the app
  *     archive types (ArchiveType.kt); its artifact kind is a whole string
  *     literal in the shared artifact kinds and the archive gateway kind map.
  *     Every `'kind': 'key'` pair of the gateway's `KIND_TO_ARCHIVE_KEY` must be
@@ -135,7 +135,7 @@ const ARCHIVE_GATEWAY_TYPES = 'warg/cloud-functions/archive-gateway/src/types.ts
 const ARCHIVE_KEY_LISTS: readonly { path: string; role: string; appOnly: boolean }[] = [
   { path: ARCHIVE_GATEWAY_TYPES, role: 'archive gateway kind map', appOnly: false },
   { path: 'warg/packages/article-writer/src/fields.ts', role: 'article writer archive keys', appOnly: false },
-  { path: 'warg/cloud-functions/dashboard-api/src/types.ts', role: 'dashboard signed-URL keys', appOnly: false },
+  { path: 'warg/packages/signed-links/src/archive-keys.ts', role: 'signed-link archive keys', appOnly: false },
   {
     path: 'android/app/src/main/java/com/jayteealao/trails/data/archive/ArchiveType.kt',
     role: 'app archive types',
