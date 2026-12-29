@@ -53,6 +53,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import timber.log.Timber
 
 /**
  * Unit tests for ArticleDetailViewModel covering the four quality/reuse changes:
@@ -110,6 +111,7 @@ class ArticleDetailViewModelTest {
         every { localArchiveDao.observeArchives(any()) } returns emptyFlow()
         every { archiveService.observeRemoteArchives(any()) } returns emptyFlow()
         every { archiveService.observeDownloads(any()) } returns flowOf(emptyMap())
+        every { archiveService.prioritizeDownload(any(), any()) } returns false
         coEvery { archiveService.applyWargMetadata(any()) } just Runs
         every { networkMonitor.isOnline } returns online
         every { archiveService.observeArticleStatus(any()) } returns status
@@ -1308,5 +1310,72 @@ class ArticleDetailViewModelTest {
         viewModel.getArticle("a1")
         advanceUntilIdle()
         assertEquals(failedRow, viewModel.state.value.archiveRow)
+    }
+
+    // ----- A tap on an archive tab is logged; one on its way moves its download to the front -----
+
+    @Test
+    fun tapOnAnArchiveTabOnItsWay_logsItNotReady_andAsksForPriority() = runTest(scheduler) {
+        every { archiveService.observeRemoteArchives("a1") } returns
+            flowOf(mapOf("singlefile" to ArchiveStatus("success", "gs://x/singlefile")))
+        every { archiveService.prioritizeDownload("a1", ArchiveType.SINGLEFILE) } returns true
+        val localFlow = MutableSharedFlow<List<LocalArchive>>(replay = 1)
+        localFlow.tryEmit(emptyList())
+        val viewModel = openWithoutText(localFlow = localFlow)
+
+        val log = recordingTimber {
+            viewModel.setSelectedTab(FIRST_ARCHIVE_TAB_INDEX)
+            advanceUntilIdle()
+        }
+
+        assertTrue(log.contains("archive tab tapped key=singlefile ready=false"))
+        verify(exactly = 1) { archiveService.prioritizeDownload("a1", ArchiveType.SINGLEFILE) }
+        assertNull(viewModel.state.value.selectedArchiveContent)
+    }
+
+    @Test
+    fun tapOnAnArchiveTabOnThePhone_logsItReady_andAsksNothing() = runTest(scheduler) {
+        val (viewModel, _) = openWithArchives("a30", listOf(ArchiveType.READABILITY, ArchiveType.MARKDOWN))
+
+        val log = recordingTimber {
+            viewModel.setSelectedTab(FIRST_ARCHIVE_TAB_INDEX + 1)
+            advanceUntilIdle()
+        }
+
+        assertTrue(log.contains("archive tab tapped key=markdown ready=true"))
+        verify(exactly = 0) { archiveService.prioritizeDownload(any(), any()) }
+        assertEquals("markdown text", viewModel.state.value.selectedArchiveContent)
+    }
+
+    @Test
+    fun tapOnReaderOrWeb_logsNoTap_andAsksNothing() = runTest(scheduler) {
+        val (viewModel, _) = openWithArchives("a31", listOf(ArchiveType.READABILITY))
+
+        val log = recordingTimber {
+            viewModel.setSelectedTab(READER_TAB_INDEX)
+            advanceUntilIdle()
+            viewModel.setSelectedTab(WEB_TAB_INDEX)
+            advanceUntilIdle()
+        }
+
+        assertTrue(log.none { it.startsWith("archive tab tapped") })
+        verify(exactly = 0) { archiveService.prioritizeDownload(any(), any()) }
+    }
+
+    /** Runs [block] with a Timber tree planted and returns the lines it logged. */
+    private inline fun recordingTimber(block: () -> Unit): List<String> {
+        val lines = mutableListOf<String>()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                lines += message
+            }
+        }
+        Timber.plant(tree)
+        try {
+            block()
+        } finally {
+            Timber.uproot(tree)
+        }
+        return lines
     }
 }
