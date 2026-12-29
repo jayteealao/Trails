@@ -361,8 +361,9 @@ class ArchiveService @Inject constructor(
      * Start a download for each archive of [itemId] that is ready on the server and
      * not on disk. Each archive downloads and is stored on its own: every text archive
      * at once, then the heavy ones once the text downloads have ended; the call does
-     * not wait for any download, so a large archive never holds back the text. Watch
-     * the running and failed downloads with [observeDownloads].
+     * not wait for any download, so a large archive never holds back the text. A heavy
+     * archive that the person taps skips the wait for the text (see [prioritizeDownload]).
+     * Watch the running and failed downloads with [observeDownloads].
      *
      * One link call serves the downloads that this sync started: it asks for the links of
      * all of them at once, and each download takes its own link from the result, so a key
@@ -430,6 +431,12 @@ class ArchiveService @Inject constructor(
 
     /** Downloads of [itemId] that are running or failed, by archive key. A stored archive is absent. */
     fun observeDownloads(itemId: String): Flow<Map<String, ArchiveDownload>> = downloads.observe(itemId)
+
+    /**
+     * Moves the download of the heavy archive [type] of [itemId] to the front, when the person
+     * taps its tab. It never starts a download; returns true when one was waiting.
+     */
+    fun prioritizeDownload(itemId: String, type: ArchiveType): Boolean = downloads.prioritize(itemId, type)
 
     // ── One-shot shared article read ────────────────────────────────────
 
