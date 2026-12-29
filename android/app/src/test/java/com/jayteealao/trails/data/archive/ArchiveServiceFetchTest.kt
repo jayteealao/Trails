@@ -48,6 +48,8 @@ import java.util.Collections
  *   (d) the object bytes flow back through, and
  *   (e) a key that the function refuses, leaves out or fails gives no download, and a link
  *       about to expire is asked for again alone.
+ *   (f) the object GET asks for gzip itself and sends no Range, so OkHttp hands over the
+ *       stored gzip body as it came.
  *
  * A short-circuiting OkHttp interceptor records every request and returns
  * canned responses, so the test is fully deterministic with no real sockets.
@@ -163,6 +165,9 @@ class ArchiveServiceFetchTest {
         val objectReq = recorded[1]
         assertEquals("https://archive.example/object", objectReq.url.toString())
         assertNull(objectReq.header("Authorization"))
+        // (f): it asks for gzip itself and never for a range
+        assertEquals("gzip", objectReq.header("Accept-Encoding"))
+        assertNull(objectReq.header("Range"))
         // never the public GCS JSON API
         assertNotEquals("storage.googleapis.com", objectReq.url.host)
     }
