@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ARCHIVE_LINKS_OPTIONS, archiveLinks } from '../index.js';
+import { archiveLinks } from '../index.js';
+import { ARCHIVE_LINKS_OPTIONS } from '../options.js';
 
 // No warm instance and no CPU boost: either would add a monthly cost.
 

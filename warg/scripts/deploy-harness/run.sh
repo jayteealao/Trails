@@ -66,8 +66,8 @@ echo "BACKFILL_PASS_LABEL=1" >>"$FIX/cloud-functions/backfill-archiver/.env"
 for fn in archive-gateway user-triggers backfill-archiver; do
   echo "GATEWAY_URL=https://harness-gateway.invalid" >>"$FIX/cloud-functions/$fn/.env"
 done
-# The GCS bucket and project of the upload functions (harness names, not real ones).
-for fn in archive-gateway dashboard-api; do
+# The GCS bucket and project of the functions that read or write archives (harness names, not real ones).
+for fn in archive-gateway dashboard-api archive-links; do
   echo "GCS_BUCKET=harness-bucket" >>"$FIX/cloud-functions/$fn/.env"
   echo "GCS_PROJECT_ID=harness-project" >>"$FIX/cloud-functions/$fn/.env"
 done
@@ -184,7 +184,7 @@ scenario_full_success() {
     expect_row "function:$fn" deployed ".*@20[0-9-]+T.*"
     expect_calls 1 "^firebase deploy --only functions:$fn --project trails-e428e --non-interactive GIT_SHA=$SHA\$"
   done
-  expect_calls 7 '^gcloud functions describe .* --region us-central1 --project trails-e428e'
+  expect_calls 8 '^gcloud functions describe .* --region us-central1 --project trails-e428e'
   expect_calls 3 '^gcloud run services get-iam-policy .* --region us-central1 --project trails-e428e --format=json$'
   expect_calls 4 '^gcloud functions describe .* --region europe-west1 --project trails-e428e'
   expect_calls 4 '^gcloud run services get-iam-policy .* --region europe-west1 --project trails-e428e --format=json$'
@@ -218,12 +218,15 @@ expect_dashboard_last() {
 }
 
 # The link check: a re-derive report that plans a link change, one that is not
-# a production dry run, or no report holds dashboard-api back while the other
-# functions deploy; the override deploys it and warns.
+# a production dry run, or no report holds dashboard-api and archive-links back
+# while the other functions deploy; the override deploys them and warns.
 expect_dashboard_held() { # expect_dashboard_held <reason regex>
-  expect_row "function:dashboard-api" skipped "held back: $1"
-  expect_out "^WARNING: dashboard-api held back: $1"
-  expect_calls 0 '^firebase deploy --only functions:dashboard-api '
+  local held
+  for held in dashboard-api archive-links; do
+    expect_row "function:$held" skipped "held back: $1"
+    expect_out "^WARNING: $held held back: $1"
+    expect_calls 0 "^firebase deploy --only functions:$held "
+  done
   expect_calls 1 '^firebase deploy --only functions:user-triggers '
 }
 
@@ -271,6 +274,7 @@ scenario_link_check_skipped() {
   expect_out '^=== Link check skipped \(--skip-rederive-check\) ===$'
   expect_out '^WARNING: link check skipped \(--skip-rederive-check\)'
   expect_row "function:dashboard-api" deployed ".*"
+  expect_row "function:archive-links" deployed ".*"
   expect_out '^Exit code: 0$'
   finish
 }
@@ -553,8 +557,8 @@ scenario_dirty_allowed() {
   expect_out "^Deploying label: $SHA-dirty\$"
   expect_calls 10 '^cf deploy '
   expect_calls 10 "^cf deploy --tag $SHORT-dirty --message $SHA-dirty --provision=false\$"
-  expect_calls 5 '^firebase deploy '
-  expect_calls 5 "^firebase deploy .* GIT_SHA=$SHA-dirty\$"
+  expect_calls 6 '^firebase deploy '
+  expect_calls 6 "^firebase deploy .* GIT_SHA=$SHA-dirty\$"
   expect_calls 0 '^wrangler '
   expect_row "worker:warg-dashboard" deployed "$UUID"
   expect_row "worker:gateway" deployed "$UUID"
@@ -586,6 +590,7 @@ scenario_fn_old_updatetime() {
   expect_row "function:user-triggers" deployed "onUserArticleSave@.*"
   expect_row "function:backfill-archiver" unverified "backfillStatus updateTime 2000-01-01T00:00:00.000000000Z state ACTIVE, deploy start 20.*"
   expect_row "function:dashboard-api" skipped '-'
+  expect_row "function:archive-links" skipped '-'
   finish
 }
 
@@ -595,6 +600,7 @@ scenario_fn_new_updatetime() {
   expect_rc 0
   expect_row "function:backfill-archiver" deployed "backfillArchiver@.* backfillStatus@.* articleStatusDerive@.*"
   expect_row "function:dashboard-api" deployed "dashboardApi@.*"
+  expect_row "function:archive-links" deployed "archiveLinks@.*"
   expect_row "function:user-triggers" deployed "onUserArticleSave@.* invoker private"
   expect_calls 7 '^gcloud run services get-iam-policy '
   expect_calls 1 '^gcloud run services get-iam-policy onuserarticlesave --region us-central1 '
@@ -622,7 +628,7 @@ scenario_fn_force() {
   start fn-force
   run_deploy fn-force -- --functions-only --skip-checks --force-functions
   expect_rc 0
-  expect_calls 4 '^firebase deploy --only functions:.* --non-interactive --force GIT_SHA='
+  expect_calls 5 '^firebase deploy --only functions:.* --non-interactive --force GIT_SHA='
   expect_out '^WARNING: user-triggers deployed with --force \(--force-functions\)'
   finish
 }
@@ -758,6 +764,7 @@ scenario_dry_run_dashboard() {
   expect_rc 0
   expect_row "rules" skipped 'not deployed \(pass --with-rules\)'
   expect_row "function:dashboard-api" planned '-'
+  expect_row "function:archive-links" planned '-'
   expect_row "worker:warg-dashboard" planned 'pages/dashboard'
   NAME=dry-run-dashboard
   finish
@@ -772,7 +779,7 @@ scenario_functions_unauth() {
   for w in "${WORKERS[@]}"; do
     expect_row "worker:$w" skipped '-'
   done
-  for fn in user-triggers backfill-archiver dashboard-api; do
+  for fn in user-triggers backfill-archiver dashboard-api archive-links; do
     expect_row "function:$fn" skipped '-'
   done
   expect_no_out ' deployed '
@@ -784,6 +791,7 @@ scenario_functions_unauth() {
   expect_rc 0
   expect_calls 0 '^firebase login:list '
   expect_row "function:dashboard-api" deployed "dashboardApi@.*"
+  expect_row "function:archive-links" deployed "archiveLinks@.*"
   NAME=functions-unauth
   finish
 }
@@ -1002,7 +1010,7 @@ required_param_case() {
 scenario_fn_gcs_param_missing() {
   start fn-gcs-param-missing
   LABEL="$SHA-dirty"
-  for fn in archive-gateway dashboard-api; do
+  for fn in archive-gateway dashboard-api archive-links; do
     for key in GCS_BUCKET GCS_PROJECT_ID; do
       required_param_case "$fn" "$key" "/^${key}=/d" absent
     done
@@ -1059,6 +1067,7 @@ scenario_fn_public_invoker() {
   expect_row "function:user-triggers" deployed "onUserArticleSave@.* invoker private"
   expect_row "function:backfill-archiver" failed 'public invoker on backfillArchiver: roles/run.invoker allAuthenticatedUsers'
   expect_row "function:dashboard-api" skipped '-'
+  expect_row "function:archive-links" skipped '-'
   NAME="fn-public-invoker"
   finish
 }
@@ -1249,7 +1258,7 @@ scenario_functions_only() {
   expect_calls 0 '^cf deploy'
   expect_calls 0 '^cf workers secrets list'
   expect_calls 0 '^wrangler '
-  expect_calls 4 '^firebase deploy --only functions:'
+  expect_calls 5 '^firebase deploy --only functions:'
   expect_out '^Exit code: 0$'
   finish
 }
