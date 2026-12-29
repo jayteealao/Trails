@@ -739,9 +739,14 @@ class ArchiveService @Inject constructor(
      * GET an object URL with a bounded read (no Authorization header — the
      * signed URL is self-authorizing). Enforces [MAX_DOWNLOAD_BYTES] whether or
      * not the server reports a Content-Length.
+     *
+     * The app asks for gzip itself, so OkHttp hands over the archive store's gzip body as it
+     * came, and the app stores it without unzipping it. `Content-Length`, when sent, is the
+     * compressed length and only an early bound. No range request is made: the store ignores
+     * ranges on gzip objects, and OkHttp would not decode one.
      */
     private fun fetchObjectBytes(url: String): ByteArray? {
-        val request = Request.Builder().url(url).build()
+        val request = Request.Builder().url(url).header("Accept-Encoding", "gzip").build()
         return try {
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
