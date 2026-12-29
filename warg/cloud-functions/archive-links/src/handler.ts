@@ -23,6 +23,8 @@ export interface ArchiveLinksOptions {
   sign?: ArchiveSigner;
   cache?: SignedLinkCache | null;
   now?: () => number;
+  /** The longest one key may take to sign before it gets a 504. */
+  signTimeoutMs?: number;
   /** True on the first request of this instance. */
   cold?: boolean;
   /** Time the first request spent initialising the Admin SDK, 0 otherwise. */
@@ -73,6 +75,7 @@ export async function handleArchiveLinks(
     sign: opts.sign,
     cache: opts.cache,
     now: opts.now,
+    signTimeoutMs: opts.signTimeoutMs,
   });
 
   const results: Record<string, ArchiveLinkEntry> = {};

@@ -322,9 +322,29 @@ export interface BatchSignResult {
   results: Record<string, ResolveAndSignResult>;
 }
 
+/** The longest one key of a batch may take to sign before it is answered with a 504. */
+export const DEFAULT_SIGN_TIMEOUT_MS = 10_000;
+
+/** Races one key's signing against a timer, so a hung signer holds back only its own key. */
+async function withSignTimeout(
+  signing: Promise<ResolveAndSignResult>,
+  timeoutMs: number
+): Promise<ResolveAndSignResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<ResolveAndSignResult>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, status: 504, error: 'Signing timed out' }), timeoutMs);
+  });
+  try {
+    return await Promise.race([signing, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Signs several archives of one article: the ownership checks run once, then
- * each key is signed in parallel. A refused article gives every key the same
+ * each key is signed in parallel, each bounded by `signTimeoutMs` (a key that
+ * runs out gets a 504 and the others still get their links). A refused article gives every key the same
  * not-found result, with no link and no signing call. A key that throws (for
  * example a bucket mismatch) gives that key a 500 and leaves the others alone.
  *
@@ -338,8 +358,10 @@ export async function resolveAndSignArchives(params: {
   sign?: ArchiveSigner;
   cache?: SignedLinkCache | null;
   now?: () => number;
+  /** The longest one key may take to sign before it gets a 504 (default 10 000 ms). */
+  signTimeoutMs?: number;
 }): Promise<BatchSignResult> {
-  const { itemId, archiveKeys } = params;
+  const { itemId, archiveKeys, signTimeoutMs = DEFAULT_SIGN_TIMEOUT_MS } = params;
   const owned = await resolveOwnedArticle(params);
   if (!owned.ok) {
     const refused = { ok: false, status: owned.status, error: owned.error } as const;
@@ -353,7 +375,13 @@ export async function resolveAndSignArchives(params: {
   const entries = await Promise.all(
     archiveKeys.map(async (archiveKey): Promise<[string, ResolveAndSignResult]> => {
       try {
-        return [archiveKey, await signResolvedArchive({ ...params, shared: owned.shared, archiveKey })];
+        return [
+          archiveKey,
+          await withSignTimeout(
+            signResolvedArchive({ ...params, shared: owned.shared, archiveKey }),
+            signTimeoutMs
+          ),
+        ];
       } catch (err) {
         console.error('archive link failed', {
           itemId,
