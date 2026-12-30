@@ -19,4 +19,7 @@ interface LocalArchiveDao {
 
     @Upsert
     suspend fun upsert(archive: LocalArchive)
+
+    @Query("DELETE FROM local_archive WHERE itemId = :itemId AND archiveKey = :key")
+    suspend fun delete(itemId: String, key: String)
 }

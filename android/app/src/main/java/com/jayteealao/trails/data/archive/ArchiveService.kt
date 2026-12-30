@@ -342,7 +342,8 @@ class ArchiveService @Inject constructor(
 
     /**
      * The page text of the stored archive [type] of [itemId], unzipped, or null when there is
-     * none. A file that cannot be unzipped is deleted, so the next sync downloads it again.
+     * none. A file that cannot be unzipped is deleted with its row, so the archive no longer
+     * counts as on the phone and the next sync downloads it again.
      */
     suspend fun readArchiveText(itemId: String, type: ArchiveType): String? =
         withContext(ioDispatcher) {
@@ -358,6 +359,7 @@ class ArchiveService @Inject constructor(
             } catch (e: java.io.IOException) {
                 Timber.w(e, "readArchiveText($itemId, ${type.archiveKey}) — stored file cannot be unzipped, deleting it")
                 localFile.delete()
+                localArchiveDao.delete(itemId, type.archiveKey)
                 return@withContext null
             }
             if (decompressed == null) {

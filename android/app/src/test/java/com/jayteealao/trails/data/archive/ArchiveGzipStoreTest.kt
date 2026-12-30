@@ -166,13 +166,49 @@ class ArchiveGzipStoreTest {
     }
 
     @Test
-    fun `a stored file that cannot be inflated is deleted and reads as null`() = runTest {
+    fun `a stored file that cannot be inflated is deleted with its row and reads as null`() = runTest {
         val file = archiveFile(ArchiveType.SINGLEFILE).apply { parentFile!!.mkdirs() }
         file.writeBytes(byteArrayOf(0x1f, 0x8b.toByte()) + "not a gzip stream at all".toByteArray())
+        dao.upsert(
+            LocalArchive(
+                itemId = "item1",
+                archiveKey = "singlefile",
+                localPath = file.absolutePath,
+                compressedSizeBytes = file.length(),
+                originalSizeBytes = 0L,
+                downloadedAt = 0L,
+            ),
+        )
+        dao.upsert(
+            LocalArchive(
+                itemId = "item1",
+                archiveKey = "readability",
+                localPath = "/kept",
+                compressedSizeBytes = 1L,
+                originalSizeBytes = 1L,
+                downloadedAt = 0L,
+            ),
+        )
 
         assertNull(service.readArchiveText("item1", ArchiveType.SINGLEFILE))
 
         assertFalse(file.exists())
+        assertNull(dao.getArchive("item1", "singlefile"))
+        assertNotNull(dao.getArchive("item1", "readability"))
+    }
+
+    @Test
+    fun `after a corrupt read a fresh download stores the archive again`() = runTest {
+        val file = archiveFile(ArchiveType.SINGLEFILE).apply { parentFile!!.mkdirs() }
+        file.writeBytes(byteArrayOf(0x1f, 0x8b.toByte()) + "not a gzip stream at all".toByteArray())
+        assertNull(service.readArchiveText("item1", ArchiveType.SINGLEFILE))
+        assertNull(dao.getArchive("item1", "singlefile"))
+
+        server.putGzip("singlefile", gzip(html.toByteArray()))
+        assertNotNull(store(ArchiveType.SINGLEFILE))
+
+        assertNotNull(dao.getArchive("item1", "singlefile"))
+        assertEquals(html, service.readArchiveText("item1", ArchiveType.SINGLEFILE))
     }
 
     // ── Properties, over 50 seeded inputs from 0 bytes to 256 KB, text and random bytes ──

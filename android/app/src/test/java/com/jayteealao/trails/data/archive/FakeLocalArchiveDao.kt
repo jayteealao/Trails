@@ -26,4 +26,8 @@ class FakeLocalArchiveDao : LocalArchiveDao {
             all.filterNot { it.itemId == archive.itemId && it.archiveKey == archive.archiveKey } + archive
         }
     }
+
+    override suspend fun delete(itemId: String, key: String) {
+        rows.update { all -> all.filterNot { it.itemId == itemId && it.archiveKey == key } }
+    }
 }

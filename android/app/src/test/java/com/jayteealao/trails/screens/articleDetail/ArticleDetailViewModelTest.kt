@@ -1061,6 +1061,32 @@ class ArticleDetailViewModelTest {
     }
 
     @Test
+    fun aCorruptArchiveDroppedFromThePhone_reloadsTheSelectedTabWhenAFreshCopyLands() = runTest(scheduler) {
+        every { archiveService.observeRemoteArchives("a1") } returns flowOf(
+            mapOf("readability" to ArchiveStatus("success", "gs://x/readability")),
+        )
+        val localFlow = MutableSharedFlow<List<LocalArchive>>(replay = 1)
+        localFlow.tryEmit(listOf(localArchive("a1", ArchiveType.READABILITY)))
+        var corrupt = true
+        val viewModel = openWithoutText(localFlow = localFlow) { if (corrupt) null else "fresh text" }
+
+        // The stored file cannot be unzipped: the read fails, and the service drops its row.
+        viewModel.setSelectedTab(FIRST_ARCHIVE_TAB_INDEX)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.selectedArchiveContent)
+        localFlow.tryEmit(emptyList())
+        advanceUntilIdle()
+        assertEquals(FIRST_ARCHIVE_TAB_INDEX, viewModel.state.value.selectedTabIndex)
+
+        // The next sync downloads a fresh copy: the selected tab reads it without a tab switch.
+        corrupt = false
+        localFlow.tryEmit(listOf(localArchive("a1", ArchiveType.READABILITY)))
+        advanceUntilIdle()
+        assertEquals(FIRST_ARCHIVE_TAB_INDEX, viewModel.state.value.selectedTabIndex)
+        assertEquals("fresh text", viewModel.state.value.selectedArchiveContent)
+    }
+
+    @Test
     fun aPendingArchiveWhoseDownloadFailed_isMarkedFailed() = runTest(scheduler) {
         every { archiveService.observeRemoteArchives("a1") } returns
             flowOf(mapOf("singlefile" to ArchiveStatus("success", "gs://x/singlefile")))
