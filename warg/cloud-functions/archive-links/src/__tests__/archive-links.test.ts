@@ -171,17 +171,27 @@ test('the owner gets a link and expires_at for each of 3 archives, with the owne
   assert.deepEqual(servedLine(logs), {
     severity: 'INFO',
     message: 'archive links served',
+    event: 'archive_links',
+    status: 200,
+    outcome: 'served',
     item_id: ITEM,
     keys_requested: 3,
     keys_signed: 3,
     keys_failed: 0,
     cache_hits: 0,
+    statuses: { '200': 3 },
+    archives: [
+      { key: 'readability', status: 200, object: 'a/read.json', cache_hit: false },
+      { key: 'markdown', status: 200, object: 'a/read.md', cache_hit: false },
+      { key: 'singlefile', status: 200, object: 'a/single.html', cache_hit: false },
+    ],
+    article_refused: false,
     cold: true,
     init_ms: 12,
     duration_ms: servedLine(logs)['duration_ms'],
   });
   assert.equal(typeof servedLine(logs)['duration_ms'], 'number');
-  assert.ok(logs.includes(`[archive-links] signed itemId=${ITEM} archiveKey=readability object=a/read.json`));
+  assert.ok(logs.every((l) => !l.startsWith('[archive-links] signed')), 'no per-key line: the event holds the keys');
 });
 
 test('a link reused from the instance cache is counted as a cache hit', async () => {
@@ -198,6 +208,10 @@ test('a link reused from the instance cache is counted as a cache hit', async ()
   assert.equal(body.results['readability']?.['url'], 'https://signed.example/cached');
   assert.deepEqual(calls, ['a/page.pdf']);
   assert.equal(servedLine(logs)['cache_hits'], 1);
+  assert.deepEqual(servedLine(logs)['archives'], [
+    { key: 'readability', status: 200, object: 'a/read.json', cache_hit: true },
+    { key: 'pdf', status: 200, object: 'a/page.pdf', cache_hit: false },
+  ]);
 });
 
 // ── Auth fails closed ─────────────────────────────────────────────────────
@@ -259,6 +273,9 @@ test('another user gets every archive as not found, with no link and no signing 
   assert.deepEqual(log.reads, [`users/intruder-uid/articles/${ITEM}`]);
   assert.ok(logs.every((l) => !l.includes('intruder-uid')));
   assert.equal(servedLine(logs)['keys_failed'], 2);
+  assert.equal(servedLine(logs)['article_refused'], true);
+  assert.deepEqual(servedLine(logs)['statuses'], { '404': 2 });
+  assert.equal(servedLine(logs)['severity'], 'INFO');
 });
 
 test('an owned article without the link marker is not found for every archive', async () => {
@@ -307,6 +324,70 @@ test('a missing archive, a failed sign and a bucket mismatch fail alone; the oth
   assert.equal(served['keys_requested'], 6);
   assert.equal(served['keys_signed'], 2);
   assert.equal(served['keys_failed'], 4);
+  assert.deepEqual(served['statuses'], { '200': 2, '404': 2, '502': 1, '500': 1 });
+  assert.deepEqual(served['archives'], [
+    { key: 'readability', status: 200, object: 'a/read.json', cache_hit: false },
+    { key: 'rendered', status: 404, cache_hit: false },
+    { key: 'pdf', status: 502, cache_hit: false },
+    { key: 'monolith', status: 500, cache_hit: false },
+    { key: 'screenshot', status: 404, cache_hit: false },
+    { key: 'singlefile', status: 200, object: 'a/single.html', cache_hit: false },
+  ]);
+  assert.equal(served['severity'], 'WARNING');
+});
+
+test('an IAM outage that fails every key is logged as ERROR with all keys 502', async () => {
+  const { db } = ownedDb({ readability: success('a/read.json'), pdf: success('a/page.pdf') });
+  const { sign } = recordingSigner(() => true);
+  const { body, logs } = await call({ db, query: { itemId: ITEM, archiveKeys: 'readability,pdf' }, opts: { sign } });
+  assert.equal(body.results['pdf']?.['status'], 502);
+  const served = servedLine(logs);
+  assert.equal(served['severity'], 'ERROR');
+  assert.deepEqual(served['statuses'], { '502': 2 });
+  assert.equal(served['keys_signed'], 0);
+});
+
+test('a bad request and an unknown route each log one event with status and outcome, and no item id', async () => {
+  const { db } = ownedDb({ pdf: success('a/page.pdf') });
+  const bad = await call({ db, query: { itemId: ITEM, archiveKeys: 'secrets' } });
+  assert.deepEqual(
+    { ...servedLine(bad.logs), duration_ms: 0 },
+    {
+      severity: 'INFO',
+      message: 'archive links served',
+      event: 'archive_links',
+      status: 400,
+      outcome: 'bad_request',
+      cold: false,
+      init_ms: 0,
+      duration_ms: 0,
+    }
+  );
+  const other = await call({ db, query: { itemId: ITEM, archiveKeys: 'pdf' }, path: '/signed-url' });
+  assert.equal(servedLine(other.logs)['status'], 404);
+  assert.equal(servedLine(other.logs)['outcome'], 'not_found');
+});
+
+test('a signer that never answers gets 504 for its key alone, and the other keys still get links', async () => {
+  const { db } = ownedDb({
+    readability: success('a/read.json'),
+    pdf: success('a/page.pdf'),
+    singlefile: success('a/single.html'),
+  });
+  const sign: ArchiveSigner = (objectPath, expiresAt) =>
+    objectPath === 'a/page.pdf'
+      ? new Promise<string>(() => {})
+      : Promise.resolve(`https://signed.example/${objectPath}?X-Goog-Signature=secret-${expiresAt.getTime()}`);
+  const { status, body } = await call({
+    db,
+    query: { itemId: ITEM, archiveKeys: 'readability,pdf,singlefile' },
+    opts: { sign, signTimeoutMs: 20 },
+  });
+
+  assert.equal(status, 200);
+  assert.deepEqual(body.results['pdf'], { status: 504, error: 'Signing timed out' });
+  assert.equal(typeof body.results['readability']?.['url'], 'string');
+  assert.equal(typeof body.results['singlefile']?.['url'], 'string');
 });
 
 // ── Malformed requests are refused as a whole ─────────────────────────────

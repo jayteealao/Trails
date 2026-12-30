@@ -23,6 +23,8 @@ export interface ArchiveLinksOptions {
   sign?: ArchiveSigner;
   cache?: SignedLinkCache | null;
   now?: () => number;
+  /** The longest one key may take to sign before it gets a 504. */
+  signTimeoutMs?: number;
   /** True on the first request of this instance. */
   cold?: boolean;
   /** Time the first request spent initialising the Admin SDK, 0 otherwise. */
@@ -35,6 +37,17 @@ function toEntry(result: ResolveAndSignResult): ArchiveLinkEntry {
   return { url, expires_at, archive_key, archive_source_key };
 }
 
+type Severity = 'INFO' | 'WARNING' | 'ERROR';
+
+/** WARNING when any key failed on the server (5xx), ERROR when every requested key did, else INFO. */
+function severityOf(statuses: Record<string, number>, requested: number): Severity {
+  const serverErrors = Object.entries(statuses)
+    .filter(([status]) => Number(status) >= 500)
+    .reduce((sum, [, count]) => sum + count, 0);
+  if (serverErrors === 0) return 'INFO';
+  return serverErrors === requested ? 'ERROR' : 'WARNING';
+}
+
 /**
  * GET /links?itemId=X&archiveKeys=k1,k2 (Firebase-token auth): a signed read
  * link, or an error, for each requested archive of one article.
@@ -42,8 +55,9 @@ function toEntry(result: ResolveAndSignResult): ArchiveLinkEntry {
  * Ownership is the verified token `uid` passed in by the auth middleware, and
  * is checked once for the article. A malformed request is a 400 for the whole
  * batch; every other failure is per archive, so one missing archive never
- * hides the others. The signed URL and the uid are NEVER logged: only the
- * itemId, archive keys, object paths and counts.
+ * hides the others. The signed URL and the uid are NEVER logged: the one event
+ * of the request holds only the itemId, archive keys, object paths, statuses
+ * and counts.
  */
 export async function handleArchiveLinks(
   req: Request,
@@ -53,14 +67,29 @@ export async function handleArchiveLinks(
   opts: ArchiveLinksOptions = {}
 ): Promise<void> {
   const startedAt = performance.now();
+  /** The one wide event of the request: never the URL, a signature or the uid. */
+  const emit = (fields: Record<string, unknown>, severity: Severity = 'INFO') =>
+    console.log(
+      JSON.stringify({
+        severity,
+        message: 'archive links served',
+        event: 'archive_links',
+        ...fields,
+        cold: opts.cold ?? false,
+        init_ms: opts.initMs ?? 0,
+        duration_ms: Math.round(performance.now() - startedAt),
+      })
+    );
   const path = req.path.replace(/^\/+|\/+$/g, '');
   if (req.method !== 'GET' || path !== 'links') {
+    emit({ status: 404, outcome: 'not_found' });
     res.status(404).json({ error: 'Not found' });
     return;
   }
 
   const query = validateBatchQuery(req.query['itemId'], req.query['archiveKeys']);
   if (!query.ok) {
+    emit({ status: query.status, outcome: 'bad_request' });
     res.status(query.status).json({ error: query.error });
     return;
   }
@@ -73,35 +102,42 @@ export async function handleArchiveLinks(
     sign: opts.sign,
     cache: opts.cache,
     now: opts.now,
+    signTimeoutMs: opts.signTimeoutMs,
   });
 
   const results: Record<string, ArchiveLinkEntry> = {};
+  const statuses: Record<string, number> = {};
+  const archives: { key: string; status: number; object?: string; cache_hit: boolean }[] = [];
   let signed = 0;
   let cacheHits = 0;
   for (const [archiveKey, result] of Object.entries(batch.results)) {
     results[archiveKey] = toEntry(result);
-    if (!result.ok) continue;
+    const status = result.ok ? 200 : result.status;
+    statuses[String(status)] = (statuses[String(status)] ?? 0) + 1;
+    if (!result.ok) {
+      archives.push({ key: archiveKey, status, cache_hit: false });
+      continue;
+    }
     signed += 1;
     if (result.cacheHit) cacheHits += 1;
-    console.log(
-      `[archive-links] signed itemId=${query.itemId} archiveKey=${archiveKey} object=${result.objectPath}`
-    );
+    archives.push({ key: archiveKey, status, object: result.objectPath, cache_hit: result.cacheHit });
   }
 
   const requested = query.archiveKeys.length;
-  console.log(
-    JSON.stringify({
-      severity: 'INFO',
-      message: 'archive links served',
+  emit(
+    {
+      status: 200,
+      outcome: 'served',
       item_id: query.itemId,
       keys_requested: requested,
       keys_signed: signed,
       keys_failed: requested - signed,
       cache_hits: cacheHits,
-      cold: opts.cold ?? false,
-      init_ms: opts.initMs ?? 0,
-      duration_ms: Math.round(performance.now() - startedAt),
-    })
+      statuses,
+      archives,
+      article_refused: batch.canonicalItemId === null,
+    },
+    severityOf(statuses, requested)
   );
 
   const body: ArchiveLinksResponseBody = {
