@@ -7,7 +7,7 @@ import com.chuckerteam.chucker.api.RetentionManager
 import com.google.gson.GsonBuilder
 import com.jayteealao.trails.BuildConfig
 import com.jayteealao.trails.data.SharedPreferencesManager
-import com.jayteealao.trails.di.DEFAULT_DASHBOARD_API_URL
+import com.jayteealao.trails.di.DEFAULT_ARCHIVE_LINKS_URL
 import com.jayteealao.trails.network.ArchiveUrlService
 import dagger.Module
 import dagger.Provides
@@ -103,11 +103,11 @@ object NetworkModule {
         val gson = GsonBuilder().create()
         val retrofit = Retrofit.Builder()
             .client(okHttpClient)
-            // The signed-URL call uses @Url to supply the absolute endpoint per
+            // The links call uses @Url to supply the absolute endpoint per
             // call (driven by Remote Config), so this base is only the nominal
             // value Retrofit requires — it is never used to build the request.
-            // Derived from DEFAULT_DASHBOARD_API_URL to keep the host in one place.
-            .baseUrl(DEFAULT_DASHBOARD_API_URL.substringBeforeLast("/") + "/")
+            // Derived from DEFAULT_ARCHIVE_LINKS_URL to keep the host in one place.
+            .baseUrl(DEFAULT_ARCHIVE_LINKS_URL.substringBeforeLast("/") + "/")
             .addConverterFactory(GsonConverterFactory.create(gson))
             .build()
         return retrofit.create(ArchiveUrlService::class.java)

@@ -12,7 +12,6 @@ import com.jayteealao.trails.data.local.database.ArticleDao
 import com.jayteealao.trails.network.ArchiveUrlService
 import com.jayteealao.trails.network.dto.ArchiveLinkEntry
 import com.jayteealao.trails.network.dto.ArchiveLinksResponse
-import com.jayteealao.trails.network.dto.SignedUrlResponse
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -307,9 +306,6 @@ class ArchiveServiceSyncTest {
         private val answer: suspend (List<String>) -> ArchiveLinksResponse = { keys -> linksFor(keys) },
     ) : ArchiveUrlService {
         val calls = mutableListOf<List<String>>()
-
-        override suspend fun getSignedUrl(url: String, bearer: String, itemId: String, archiveKey: String): SignedUrlResponse =
-            error("the per-archive link endpoint is not used")
 
         override suspend fun getArchiveLinks(url: String, bearer: String, itemId: String, archiveKeys: String): ArchiveLinksResponse {
             val keys = archiveKeys.split(",")
