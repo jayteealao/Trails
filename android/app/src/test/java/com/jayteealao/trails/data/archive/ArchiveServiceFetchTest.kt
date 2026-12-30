@@ -248,6 +248,36 @@ class ArchiveServiceFetchTest {
     }
 
     @Test
+    fun `a shared link that expires soon is still used when the second ask fails`() = runTest {
+        val now = 1_798_574_400_000L
+        service.clock = { now }
+        linksAnswer = { 500 to "{}" }
+        val shared = CompletableDeferred(
+            mapOf("readability" to ArchiveLink("https://archive.example/old", now + 30_000)),
+        )
+
+        val bytes = service.downloadArchive("item1234", "readability", shared)
+
+        assertNotNull(bytes)
+        assertEquals(1, linkRequests.size)
+        assertEquals("https://archive.example/old", recorded[1].url.toString())
+    }
+
+    @Test
+    fun `a shared link that expired is not used when the second ask fails`() = runTest {
+        val now = 1_798_574_400_000L
+        service.clock = { now }
+        linksAnswer = { 500 to "{}" }
+        val shared = CompletableDeferred(
+            mapOf("readability" to ArchiveLink("https://archive.example/old", now - 1_000)),
+        )
+
+        assertNull(service.downloadArchive("item1234", "readability", shared))
+
+        assertEquals(1, recorded.size)
+    }
+
+    @Test
     fun `a shared link with time left is used with no second call`() = runTest {
         val now = 1_798_574_400_000L
         service.clock = { now }
