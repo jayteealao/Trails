@@ -95,8 +95,8 @@ android {
         applicationId = "com.jayteealao.trails"
         minSdk = 24
         targetSdk = 36
-        versionCode = 114020
-        versionName = "1.14.2"
+        versionCode = 114030
+        versionName = "1.14.3"
 
         testInstrumentationRunner = "com.jayteealao.trails.HiltTestRunner"
         vectorDrawables {
