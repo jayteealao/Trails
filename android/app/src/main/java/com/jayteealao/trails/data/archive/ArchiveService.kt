@@ -682,8 +682,15 @@ class ArchiveService @Inject constructor(
 
         val start = System.nanoTime()
         val links = try {
-            archiveUrlService.getArchiveLinks(archiveLinksEndpoint(), "Bearer $token", itemId, keys.joinToString(","))
-                .toArchiveLinks()
+            val response = archiveUrlService.getArchiveLinks(
+                archiveLinksEndpoint(),
+                "Bearer $token",
+                itemId,
+                keys.joinToString(","),
+            )
+            val refused = response.refusedSummary()
+            if (refused.isNotEmpty()) Timber.d("archive links refused itemId=%s %s", itemId, refused)
+            response.toArchiveLinks()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

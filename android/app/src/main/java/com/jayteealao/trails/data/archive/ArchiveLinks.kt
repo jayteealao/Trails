@@ -36,3 +36,15 @@ internal fun ArchiveLinksResponse.toArchiveLinks(): Map<String, ArchiveLink> =
     results.orEmpty().mapNotNull { (key, entry) ->
         entry.url?.takeIf { it.isNotBlank() }?.let { key to ArchiveLink(it, parseExpiresAt(entry.expiresAt)) }
     }.toMap()
+
+/**
+ * The keys of the response that have no link, with the status the server gave each, as
+ * `pdf=502 readability=404` ordered by key (`?` for a refusal with no status), or an empty
+ * string when every key has a link. Holds no link and no error text, so it is safe to log.
+ */
+internal fun ArchiveLinksResponse.refusedSummary(): String =
+    results.orEmpty()
+        .filterValues { it.url.isNullOrBlank() }
+        .toSortedMap()
+        .entries
+        .joinToString(" ") { (key, entry) -> "$key=${entry.status ?: "?"}" }
