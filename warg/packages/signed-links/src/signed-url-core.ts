@@ -160,15 +160,17 @@ export async function resolveOwnedArticle(params: {
   }
 
   const linkId = resolveCanonicalItemId(itemId, userSnap.data() as Record<string, unknown>);
-  const shared = await readSharedArticle(db, linkId);
+  // The shared article and the link marker depend only on linkId, so they are read together.
+  const markers = db.collection('users').doc(ownerUid).collection('articleMarkers');
+  const [shared, linkMarker] = await Promise.all([
+    readSharedArticle(db, linkId),
+    skipMarkerCheck ? undefined : markers.doc(linkId).get(),
+  ]);
 
   if (!skipMarkerCheck) {
-    const markers = db.collection('users').doc(ownerUid).collection('articleMarkers');
     const hasMarker =
-      (await markers.doc(linkId).get()).exists ||
-      (shared !== undefined &&
-        shared.id !== linkId &&
-        (await markers.doc(shared.id).get()).exists);
+      linkMarker?.exists === true ||
+      (shared !== undefined && shared.id !== linkId && (await markers.doc(shared.id).get()).exists);
     if (!hasMarker) {
       console.warn(`[signed-url] refused: no link marker itemId=${itemId} sharedId=${linkId}`);
       return { ok: false, status: 404, error: 'Article not found' };
