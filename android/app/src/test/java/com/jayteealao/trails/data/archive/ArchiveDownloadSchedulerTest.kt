@@ -1,8 +1,10 @@
 package com.jayteealao.trails.data.archive
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -187,6 +189,48 @@ class ArchiveDownloadSchedulerTest {
         runCurrent()
         assertEquals(3, counter.now)
         gate.complete(Unit)
+        runCurrent()
+    }
+
+    @Test
+    fun endOfAnOldDownload_keepsTheTapBoostOfANewDownloadOfTheSameKey() = runTest {
+        val scheduler = ArchiveDownloadScheduler(backgroundScope)
+        val textGate = CompletableDeferred<Unit>()
+        val oldGate = CompletableDeferred<Unit>()
+        val key = ArchiveType.SINGLEFILE.archiveKey
+        // The text of the article keeps an untapped heavy download waiting.
+        scheduler.start("a1", ArchiveType.READABILITY) { textGate.await() }
+        scheduler.start("a1", ArchiveType.SINGLEFILE) {
+            oldGate.await()
+            null
+        }
+        runCurrent()
+        assertTrue(scheduler.prioritize("a1", ArchiveType.SINGLEFILE))
+        runCurrent()
+
+        // The moment the old download is marked failed, which is before its job completes, a new
+        // download of the same key starts and the person taps it.
+        var restarted = false
+        var tapped = false
+        var newRan = false
+        backgroundScope.launch(Dispatchers.Unconfined) {
+            scheduler.observe("a1").collect { state ->
+                if (state[key] == ArchiveDownload.FAILED && !restarted) {
+                    restarted = true
+                    scheduler.start("a1", ArchiveType.SINGLEFILE) {
+                        newRan = true
+                    }
+                    tapped = scheduler.prioritize("a1", ArchiveType.SINGLEFILE)
+                }
+            }
+        }
+        oldGate.complete(Unit)
+        runCurrent()
+
+        assertTrue(restarted)
+        assertTrue(tapped)
+        assertTrue("the tapped new download keeps its place at the front", newRan)
+        textGate.complete(Unit)
         runCurrent()
     }
 

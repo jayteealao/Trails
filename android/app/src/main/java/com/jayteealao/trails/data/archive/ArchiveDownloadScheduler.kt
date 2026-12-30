@@ -47,8 +47,11 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
     /** How many heavy downloads run now; never more than [HEAVY_LIMIT] + 1. */
     private val heavyRunning = MutableStateFlow(0)
 
-    /** Heavy archives that the person asked for, as `itemId to archiveKey`. */
-    private val prioritized = MutableStateFlow<Set<Pair<String, String>>>(emptySet())
+    /**
+     * Heavy archives that the person asked for, as `itemId to archiveKey`, each with the token of
+     * the job it boosts, so the end of an older job never clears the boost of a later download.
+     */
+    private val prioritized = MutableStateFlow<Map<Pair<String, String>, Any>>(emptyMap())
 
     /**
      * Heavy archives whose job is launched and has not taken a slot yet, as `itemId to
@@ -110,7 +113,7 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
         job.invokeOnCompletion { cause ->
             running -= job
             waiting.remove(id, token)
-            prioritized.update { it - id }
+            prioritized.update { if (it[id] === token) it - id else it }
             if (cause != null) set(itemId, key, null)
         }
         return true
@@ -136,8 +139,8 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
     fun prioritize(itemId: String, type: ArchiveType): Boolean {
         if (type.providesText) return false
         val id = itemId to type.archiveKey
-        if (!waiting.containsKey(id)) return false
-        prioritized.update { it + id }
+        val token = waiting[id] ?: return false
+        prioritized.update { it + (id to token) }
         Timber.d("syncArchives($itemId) — ${type.archiveKey} moves to the front (tapped)")
         return true
     }
@@ -166,10 +169,10 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
         itemId: String,
         id: Pair<String, String>,
         all: Map<String, Map<String, ArchiveDownload>>,
-        boosted: Set<Pair<String, String>>,
+        boosted: Map<Pair<String, String>, Any>,
         n: Int,
     ): Boolean {
-        if (id in boosted) return n < HEAVY_LIMIT + 1
+        if (id in boosted.keys) return n < HEAVY_LIMIT + 1
         val textRunning = all[itemId].orEmpty().any { (key, state) ->
             state == ArchiveDownload.DOWNLOADING && ArchiveType.fromArchiveKey(key)?.providesText == true
         }
