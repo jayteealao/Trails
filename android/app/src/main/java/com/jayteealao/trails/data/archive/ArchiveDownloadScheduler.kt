@@ -153,10 +153,10 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
     private suspend fun admitHeavy(itemId: String, id: Pair<String, String>, token: Any) {
         while (true) {
             combine(downloads, prioritized, heavyRunning) { all, boosted, n ->
-                canRun(itemId, id, all, boosted, n)
+                canRun(itemId, id, token, all, boosted, n)
             }.first { it }
             val n = heavyRunning.value
-            if (canRun(itemId, id, downloads.value, prioritized.value, n) &&
+            if (canRun(itemId, id, token, downloads.value, prioritized.value, n) &&
                 heavyRunning.compareAndSet(n, n + 1)
             ) {
                 waiting.remove(id, token)
@@ -168,11 +168,13 @@ class ArchiveDownloadScheduler(private val scope: CoroutineScope) {
     private fun canRun(
         itemId: String,
         id: Pair<String, String>,
+        token: Any,
         all: Map<String, Map<String, ArchiveDownload>>,
         boosted: Map<Pair<String, String>, Any>,
         n: Int,
     ): Boolean {
-        if (id in boosted.keys) return n < HEAVY_LIMIT + 1
+        // Only a boost given to this job counts: a boost left by an older job of the same archive does not.
+        if (boosted[id] === token) return n < HEAVY_LIMIT + 1
         val textRunning = all[itemId].orEmpty().any { (key, state) ->
             state == ArchiveDownload.DOWNLOADING && ArchiveType.fromArchiveKey(key)?.providesText == true
         }
