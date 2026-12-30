@@ -57,4 +57,28 @@ class ArchiveLinksTest {
     fun `a response with no results has no links`() {
         assertEquals(emptyMap<String, ArchiveLink>(), ArchiveLinksResponse().toArchiveLinks())
     }
+
+    @Test
+    fun `names each refused key with its status and no link`() {
+        val response = ArchiveLinksResponse(
+            results = mapOf(
+                "readability" to ArchiveLinkEntry(status = 404, error = "Archive 'readability' not available"),
+                "pdf" to ArchiveLinkEntry(status = 502, error = "storage fault"),
+                "markdown" to ArchiveLinkEntry(url = "https://archive.example/m"),
+                "singlefile" to ArchiveLinkEntry(),
+            ),
+        )
+
+        val summary = response.refusedSummary()
+
+        assertEquals("pdf=502 readability=404 singlefile=?", summary)
+        assertFalse(summary.contains("archive.example"))
+    }
+
+    @Test
+    fun `no refused key gives an empty summary`() {
+        assertEquals("", ArchiveLinksResponse().refusedSummary())
+        val allLinked = ArchiveLinksResponse(results = mapOf("markdown" to ArchiveLinkEntry(url = "https://archive.example/m")))
+        assertEquals("", allLinked.refusedSummary())
+    }
 }
