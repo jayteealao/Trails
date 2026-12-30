@@ -68,9 +68,9 @@ server's link must go out in this order:
    these rules are live, for as long as it stays installed (the grace period
    does not help it).
 2. **The save trigger and the other functions**, with
-   `pnpm run deploy -- --functions-only`. The four functions deploy together,
-   but the deploy script's link check holds `dashboard-api` (the readers that
-   follow `canonicalId`) back until a clean link re-derive dry run exists, so
+   `pnpm run deploy -- --functions-only`. The five functions deploy together,
+   but the deploy script's link check holds `dashboard-api` and `archive-links`
+   (the readers that follow `canonicalId`) back until a clean link re-derive dry run exists, so
    this run ships the trigger and leaves the old readers live
    (`../warg/README.md`, Link check).
 3. **The duplicate merge** (`merge-pass-a`), then **the link re-derive**
@@ -78,7 +78,11 @@ server's link must go out in this order:
    re-derive dry run again; it must report
    `linkAdds=0 linkChanges=0 linkClears=0 errors=0` (`../warg/README.md`).
 4. **The readers**: `pnpm run deploy -- --functions-only` again. The link check
-   reads that clean report and now deploys `dashboard-api`.
+   reads that clean report and now deploys `dashboard-api` and `archive-links`.
+   Before the app release that opens articles through the batch link call,
+   confirm the `function:archive-links` row of the summary reads `deployed` (or
+   that `gcloud functions describe archiveLinks --region us-central1` reports
+   `ACTIVE`).
 5. **The rules**, with `pnpm run deploy -- --rules-only`. The deploy script
    refuses to deploy them until the newest production re-derive dry run plans
    no marker removal (step 3 leaves that report). Then run the re-derive dry
@@ -271,7 +275,7 @@ and fall back to the `itemId` while it is absent. Two windows follow from that:
   resolves to `articles/{itemId}`; where its shared article has another id, the
   dashboard shows it without shared-article data and the signed URL answers 404.
   The `dashboardApi` read change ships only after a re-derive dry run reports no
-  link to add, change or clear: the deploy script holds `dashboard-api` back
+  link to add, change or clear: the deploy script holds `dashboard-api` and `archive-links` back
   until it does (Ship order above, and
   [`warg/cloud-functions/backfill-scripts/README.md`](../warg/cloud-functions/backfill-scripts/README.md#link-re-derive)).
 

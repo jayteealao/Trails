@@ -201,7 +201,7 @@ Function secrets and deploy configuration: before any deploy that includes the
 functions, the script checks that every Secret Manager secret the functions
 bind has an enabled latest version, that `archive-gateway/.env`,
 `user-triggers/.env` and `backfill-archiver/.env` set `GATEWAY_URL` (the
-gateway worker's base URL), that `archive-gateway/.env` and
+gateway worker's base URL), that `archive-gateway/.env`,
 `dashboard-api/.env` and `archive-links/.env` all set `GCS_BUCKET` and `GCS_PROJECT_ID` (the
 production bucket and its Google Cloud project), that `dashboard-api/.env` sets
 `DASHBOARD_USER_ID`, and that `backfill-archiver/.env` sets `BACKFILL_USER_ID` and `BACKFILL_PASS_LABEL`. A
@@ -225,9 +225,10 @@ reads the newest link re-derive report
 (`cloud-functions/backfill-scripts/tmp/rederive-pass-b-*.json`, or the file
 `--rederive-report <path>` names). Unless it is a production dry run that
 plans no link to add, change or clear, reports no write error and finds the
-duplicate merge finished, `dashboard-api` is held back: its summary row reads
-`skipped` with the reason, a warning says so, and the other functions still
-deploy. Deploy the functions again after a clean dry run to ship it.
+duplicate merge finished, `dashboard-api` and `archive-links` are held back:
+their two summary rows read `skipped` with the reason, two warnings say so, and
+the other functions still deploy. Deploy the functions again after a clean dry
+run to ship them.
 The same report also gates the rules deploy (below).
 `--skip-rederive-check` skips both checks, each with a warning; never put it in
 a package.json script.
@@ -1017,7 +1018,8 @@ read link for each archive of one article in one call:
 `GET <archiveLinks URL>/links?itemId=<id>&archiveKeys=<key>,<key>` with
 `Authorization: Bearer <Firebase ID token>`. `archiveKeys` is a comma list of
 archive keys (`rendered`, `singlefile`, `readability`, `markdown`, `monolith`,
-`pdf`, `screenshot`, `ai_markdown`); a key named twice is answered once.
+`pdf`, `screenshot`, `ai_markdown`); a key named twice is answered once. The
+8-key cap counts the entries as sent, before duplicates are dropped.
 
 - 401 `{"error": ...}`: a missing or malformed `Authorization` header, or a
   token that does not verify.
@@ -1039,9 +1041,15 @@ archive keys (`rendered`, `singlefile`, `readability`, `markdown`, `monolith`,
 
   A key whose archive is missing or not finished is `404`, a link that could
   not be signed is `502`, and an unexpected failure is `500`; the other keys
-  still carry their links. An article the caller does not own (or holds no
-  link marker for) answers every key `{"status": 404, "error": "Article not
-  found"}` with `canonical_item_id` null and no link. Links last 15 minutes.
+  still carry their links. A key whose signing takes longer than 10 seconds
+  answers `{"status": 504, "error": "Signing timed out"}`. An article the
+  caller does not own (or holds no link marker for) answers every key
+  `{"status": 404, "error": "Article not found"}` with `canonical_item_id`
+  null and no link; a shared article that cannot be found answers every key 404
+  the same way, with the error `Canonical article not found`. A link is valid
+  for at least 5 and at most 15 minutes: a link served from the function's
+  cache can have about 5 minutes left, so read `expires_at` instead of
+  assuming 15.
 
 The function sets no `minInstances` and no CPU boost, so it costs nothing while
 idle; the first call after an idle spell waits for its cold start. It binds no
@@ -1049,6 +1057,23 @@ secret and needs `GCS_BUCKET` and `GCS_PROJECT_ID` in `archive-links/.env`. The
 deploy holds it back with dashboard-api while the link check is not clean.
 The dashboard-api `GET /app/signed-url` (one archive per call) stays for older
 app builds.
+
+Operations. Each call writes one structured log entry with
+`jsonPayload.event="archive_links"` and the fields `item_id`, `keys_requested`,
+`keys_signed`, `keys_failed`, `statuses`, `cache_hits`, `cold`, `init_ms` and
+`duration_ms`. Its severity is `WARNING` when any key answers 5xx and `ERROR`
+when all keys answer 5xx.
+
+```bash
+gcloud logging read 'jsonPayload.event="archive_links"' --project trails-e428e --freshness 1h
+gcloud logging read 'jsonPayload.event="archive_links" AND severity>=WARNING' --project trails-e428e --freshness 1d
+```
+
+Create a log-based metric on `severity>=WARNING` for that filter and alert on
+it. Watch the p95 of `duration_ms`, and the share of calls with `cold=true`
+(with `init_ms`): a high cold share means the first call after an idle spell is
+the slow one. `cache_hits` against `keys_signed` shows how many links came from
+the cache.
 
 **Second-account check.** After deploy two (step 6 of
 [Rotating the function keys](#rotating-the-function-keys-two-steps)), with the
