@@ -55,8 +55,9 @@ function severityOf(statuses: Record<string, number>, requested: number): Severi
  * Ownership is the verified token `uid` passed in by the auth middleware, and
  * is checked once for the article. A malformed request is a 400 for the whole
  * batch; every other failure is per archive, so one missing archive never
- * hides the others. The signed URL and the uid are NEVER logged: only the
- * itemId, archive keys, object paths and counts.
+ * hides the others. The signed URL and the uid are NEVER logged: the one event
+ * of the request holds only the itemId, archive keys, object paths, statuses
+ * and counts.
  */
 export async function handleArchiveLinks(
   req: Request,
@@ -106,18 +107,20 @@ export async function handleArchiveLinks(
 
   const results: Record<string, ArchiveLinkEntry> = {};
   const statuses: Record<string, number> = {};
+  const archives: { key: string; status: number; object?: string; cache_hit: boolean }[] = [];
   let signed = 0;
   let cacheHits = 0;
   for (const [archiveKey, result] of Object.entries(batch.results)) {
     results[archiveKey] = toEntry(result);
-    const status = String(result.ok ? 200 : result.status);
-    statuses[status] = (statuses[status] ?? 0) + 1;
-    if (!result.ok) continue;
+    const status = result.ok ? 200 : result.status;
+    statuses[String(status)] = (statuses[String(status)] ?? 0) + 1;
+    if (!result.ok) {
+      archives.push({ key: archiveKey, status, cache_hit: false });
+      continue;
+    }
     signed += 1;
     if (result.cacheHit) cacheHits += 1;
-    console.log(
-      `[archive-links] signed itemId=${query.itemId} archiveKey=${archiveKey} object=${result.objectPath}`
-    );
+    archives.push({ key: archiveKey, status, object: result.objectPath, cache_hit: result.cacheHit });
   }
 
   const requested = query.archiveKeys.length;
@@ -131,6 +134,7 @@ export async function handleArchiveLinks(
       keys_failed: requested - signed,
       cache_hits: cacheHits,
       statuses,
+      archives,
       article_refused: batch.canonicalItemId === null,
     },
     severityOf(statuses, requested)

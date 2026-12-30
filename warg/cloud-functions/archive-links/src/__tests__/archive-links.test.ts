@@ -180,13 +180,18 @@ test('the owner gets a link and expires_at for each of 3 archives, with the owne
     keys_failed: 0,
     cache_hits: 0,
     statuses: { '200': 3 },
+    archives: [
+      { key: 'readability', status: 200, object: 'a/read.json', cache_hit: false },
+      { key: 'markdown', status: 200, object: 'a/read.md', cache_hit: false },
+      { key: 'singlefile', status: 200, object: 'a/single.html', cache_hit: false },
+    ],
     article_refused: false,
     cold: true,
     init_ms: 12,
     duration_ms: servedLine(logs)['duration_ms'],
   });
   assert.equal(typeof servedLine(logs)['duration_ms'], 'number');
-  assert.ok(logs.includes(`[archive-links] signed itemId=${ITEM} archiveKey=readability object=a/read.json`));
+  assert.ok(logs.every((l) => !l.startsWith('[archive-links] signed')), 'no per-key line: the event holds the keys');
 });
 
 test('a link reused from the instance cache is counted as a cache hit', async () => {
@@ -203,6 +208,10 @@ test('a link reused from the instance cache is counted as a cache hit', async ()
   assert.equal(body.results['readability']?.['url'], 'https://signed.example/cached');
   assert.deepEqual(calls, ['a/page.pdf']);
   assert.equal(servedLine(logs)['cache_hits'], 1);
+  assert.deepEqual(servedLine(logs)['archives'], [
+    { key: 'readability', status: 200, object: 'a/read.json', cache_hit: true },
+    { key: 'pdf', status: 200, object: 'a/page.pdf', cache_hit: false },
+  ]);
 });
 
 // ── Auth fails closed ─────────────────────────────────────────────────────
@@ -316,6 +325,14 @@ test('a missing archive, a failed sign and a bucket mismatch fail alone; the oth
   assert.equal(served['keys_signed'], 2);
   assert.equal(served['keys_failed'], 4);
   assert.deepEqual(served['statuses'], { '200': 2, '404': 2, '502': 1, '500': 1 });
+  assert.deepEqual(served['archives'], [
+    { key: 'readability', status: 200, object: 'a/read.json', cache_hit: false },
+    { key: 'rendered', status: 404, cache_hit: false },
+    { key: 'pdf', status: 502, cache_hit: false },
+    { key: 'monolith', status: 500, cache_hit: false },
+    { key: 'screenshot', status: 404, cache_hit: false },
+    { key: 'singlefile', status: 200, object: 'a/single.html', cache_hit: false },
+  ]);
   assert.equal(served['severity'], 'WARNING');
 });
 
