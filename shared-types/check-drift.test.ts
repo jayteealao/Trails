@@ -25,7 +25,7 @@ const ARCHIVE_SERVICE = 'android/app/src/main/java/com/jayteealao/trails/data/ar
 const USER_ARTICLE_WIRE = 'android/app/src/main/java/com/jayteealao/trails/services/firestore/UserArticleWire.kt';
 const APP_ARCHIVE_TYPES = 'android/app/src/main/java/com/jayteealao/trails/data/archive/ArchiveType.kt';
 const WRITER_FIELDS = 'warg/packages/article-writer/src/fields.ts';
-const DASHBOARD_TYPES = 'warg/cloud-functions/dashboard-api/src/types.ts';
+const SIGNED_LINK_KEYS = 'warg/packages/signed-links/src/archive-keys.ts';
 const SHARED_TYPES = 'warg/packages/shared/src/types.ts';
 
 type Replacement = readonly [relativePath: string, from: string, to: string];
@@ -256,10 +256,10 @@ test('(w) an archive key missing from the article writer fields fails and names 
   assert.ok(run.stderr.includes('ai_markdown'), run.stderr);
 });
 
-test('(x) an archive key missing from the dashboard signed-URL keys fails and names the file', () => {
-  const run = runOnFixture([[DASHBOARD_TYPES, "  'ai_markdown',\n", '']]);
+test('(x) an archive key missing from the signed-link archive keys fails and names the file', () => {
+  const run = runOnFixture([[SIGNED_LINK_KEYS, "  'ai_markdown',\n", '']]);
   assert.equal(run.status, 1, run.stderr);
-  assert.ok(run.stderr.includes(DASHBOARD_TYPES), run.stderr);
+  assert.ok(run.stderr.includes(SIGNED_LINK_KEYS), run.stderr);
   assert.ok(run.stderr.includes('ai_markdown'), run.stderr);
 });
 
