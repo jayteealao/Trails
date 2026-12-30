@@ -37,6 +37,17 @@ function toEntry(result: ResolveAndSignResult): ArchiveLinkEntry {
   return { url, expires_at, archive_key, archive_source_key };
 }
 
+type Severity = 'INFO' | 'WARNING' | 'ERROR';
+
+/** WARNING when any key failed on the server (5xx), ERROR when every requested key did, else INFO. */
+function severityOf(statuses: Record<string, number>, requested: number): Severity {
+  const serverErrors = Object.entries(statuses)
+    .filter(([status]) => Number(status) >= 500)
+    .reduce((sum, [, count]) => sum + count, 0);
+  if (serverErrors === 0) return 'INFO';
+  return serverErrors === requested ? 'ERROR' : 'WARNING';
+}
+
 /**
  * GET /links?itemId=X&archiveKeys=k1,k2 (Firebase-token auth): a signed read
  * link, or an error, for each requested archive of one article.
@@ -55,14 +66,29 @@ export async function handleArchiveLinks(
   opts: ArchiveLinksOptions = {}
 ): Promise<void> {
   const startedAt = performance.now();
+  /** The one wide event of the request: never the URL, a signature or the uid. */
+  const emit = (fields: Record<string, unknown>, severity: Severity = 'INFO') =>
+    console.log(
+      JSON.stringify({
+        severity,
+        message: 'archive links served',
+        event: 'archive_links',
+        ...fields,
+        cold: opts.cold ?? false,
+        init_ms: opts.initMs ?? 0,
+        duration_ms: Math.round(performance.now() - startedAt),
+      })
+    );
   const path = req.path.replace(/^\/+|\/+$/g, '');
   if (req.method !== 'GET' || path !== 'links') {
+    emit({ status: 404, outcome: 'not_found' });
     res.status(404).json({ error: 'Not found' });
     return;
   }
 
   const query = validateBatchQuery(req.query['itemId'], req.query['archiveKeys']);
   if (!query.ok) {
+    emit({ status: query.status, outcome: 'bad_request' });
     res.status(query.status).json({ error: query.error });
     return;
   }
@@ -79,10 +105,13 @@ export async function handleArchiveLinks(
   });
 
   const results: Record<string, ArchiveLinkEntry> = {};
+  const statuses: Record<string, number> = {};
   let signed = 0;
   let cacheHits = 0;
   for (const [archiveKey, result] of Object.entries(batch.results)) {
     results[archiveKey] = toEntry(result);
+    const status = String(result.ok ? 200 : result.status);
+    statuses[status] = (statuses[status] ?? 0) + 1;
     if (!result.ok) continue;
     signed += 1;
     if (result.cacheHit) cacheHits += 1;
@@ -92,19 +121,19 @@ export async function handleArchiveLinks(
   }
 
   const requested = query.archiveKeys.length;
-  console.log(
-    JSON.stringify({
-      severity: 'INFO',
-      message: 'archive links served',
+  emit(
+    {
+      status: 200,
+      outcome: 'served',
       item_id: query.itemId,
       keys_requested: requested,
       keys_signed: signed,
       keys_failed: requested - signed,
       cache_hits: cacheHits,
-      cold: opts.cold ?? false,
-      init_ms: opts.initMs ?? 0,
-      duration_ms: Math.round(performance.now() - startedAt),
-    })
+      statuses,
+      article_refused: batch.canonicalItemId === null,
+    },
+    severityOf(statuses, requested)
   );
 
   const body: ArchiveLinksResponseBody = {
