@@ -714,7 +714,9 @@ class ArchiveService @Inject constructor(
             ?: return null
         if (!link.needsRefresh(clock())) return link
         Timber.d("downloadArchive($itemId, $key) — link expires within ${LINK_REFRESH_MARGIN_MS / 1000} s, asking again")
+        // When the second ask gives nothing, the first link still works until it expires.
         return fetchArchiveLinks(itemId, listOf(key))[key]
+            ?: link.takeIf { it.expiresAtMs == null || it.expiresAtMs > clock() }
     }
 
     /**
